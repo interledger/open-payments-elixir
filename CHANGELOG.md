@@ -12,6 +12,9 @@
   value is still accepted. `hash/1` keeps its `:base64` default.
 - Pinned `:base64` and `:base64url` verification now names the other encoding
   when the received hash is canonical in it, instead of a generic format error.
+- `verify_hash/2` reports an invalid `encoding` as "must be auto, base64 or
+  base64url"; `hash/1` keeps "must be base64 or base64url". Add the
+  `Interaction.verify_options/0` and `Interaction.context_option/0` types.
 
 ## 1.0.0
 

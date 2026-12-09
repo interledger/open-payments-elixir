@@ -40,8 +40,6 @@ defmodule OpenPayments.InteractionTest do
                 }} = Interaction.verify_hash(hash, changed)
       end
     end
-
-    assert :ok = Interaction.verify_hash("x-gguKWTj8rQf7d7i3w3UhzvuJ5bpOlKyAlVpLxBffY", @context)
   end
 
   test "matches independently generated Node vectors for both explicit encodings and the default" do
@@ -258,7 +256,12 @@ defmodule OpenPayments.InteractionTest do
                 %Error{
                   operation: :verify_interaction_hash,
                   code: nil,
-                  validation_errors: [%{field: :hash}]
+                  validation_errors: [
+                    %{
+                      field: :hash,
+                      message: "must be a canonical SHA-256 hash in the selected encoding"
+                    }
+                  ]
                 } = error} = Interaction.verify_hash(value, @context ++ [encoding: encoding])
 
         refute inspect(Map.from_struct(error)) =~ "private-hash"
@@ -280,7 +283,9 @@ defmodule OpenPayments.InteractionTest do
           "private-hash",
           binary_part(base64url, 0, 42),
           base64url <> "A",
+          base64url <> "=",
           base64url <> "==",
+          String.trim_trailing(base64, "="),
           binary_part(base64, 0, 43) <> "A",
           String.trim_trailing(base64, "=") <> "==",
           standard_alphabet,
@@ -308,6 +313,26 @@ defmodule OpenPayments.InteractionTest do
 
       refute inspect(Map.from_struct(error)) =~ "private-hash"
     end
+  end
+
+  test "verify reports option and context errors before callback hash format errors" do
+    for encoding <- [:auto, :base64, :base64url] do
+      assert {:error,
+              %Error{
+                operation: :verify_interaction_hash,
+                validation_errors: [%{field: :client_nonce}]
+              }} =
+               Interaction.verify_hash(
+                 "private-hash",
+                 Keyword.put(@context, :client_nonce, "") ++ [encoding: encoding]
+               )
+    end
+
+    assert {:error, %Error{validation_errors: [%{field: :encoding}]}} =
+             Interaction.verify_hash("private-hash", @context ++ [encoding: :bogus])
+
+    assert {:error, %Error{validation_errors: [%{field: :options}]}} =
+             Interaction.verify_hash(nil, nil)
   end
 
   test "strict encodings reject the other form and name it without exposing the value" do

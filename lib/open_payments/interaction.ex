@@ -20,8 +20,10 @@ defmodule OpenPayments.Interaction do
   in `=` as padded Base64 and 43 characters as unpadded base64url, so there is no
   ambiguity. The value must then be canonical in that form and equal the digest
   computed in that same form. Pass `:base64` or `:base64url` to pin a single
-  profile from trusted configuration; a strict-mode error names the other
-  encoding when the received value is canonical in it. Only SHA-256 is supported;
+  profile from trusted configuration. A strict-mode error names the other
+  encoding when the received value is well-formed in it; this is a diagnostic
+  reported before digest comparison, not evidence that the callback is genuine
+  or of which profile the server uses. Only SHA-256 is supported;
   do not negotiate another hash method for use with these helpers.
 
   Callback inputs are deliberately stricter than the general JSON data codecs:

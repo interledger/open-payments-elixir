@@ -663,8 +663,10 @@ characters ending in `=` as padded Base64 and 43 characters as unpadded
 base64url. The value must then be canonical in that form and equal the digest
 computed in that same form. Pass `encoding: :base64` or `encoding: :base64url`
 from trusted configuration to pin one profile. In a pinned mode, a validation
-error on `:hash` that names the other encoding means the server uses that
-profile. `hash/1` produces one form and defaults to `:base64`. Only SHA-256 is
+error on `:hash` that names the other encoding means the received value is
+well-formed in that encoding; it is reported before any digest comparison, so it
+does not show the callback is genuine. Check the server's documented profile
+before changing configuration. `hash/1` produces one form and defaults to `:base64`. Only SHA-256 is
 supported.
 
 The hash base uses the four ASCII values in order with LF separators and no
@@ -679,8 +681,9 @@ Pass the callback hash after your framework URL-decodes it once. Padded Base64
 contains `+`, `/` and `=`; a correctly encoded callback parameter preserves them.
 The helper rejects malformed/noncanonical encodings and compares equal-length
 canonical hashes using [OTP's constant-time comparison](https://www.erlang.org/doc/apps/crypto/crypto.html#hash_equals/2).
-Detection uses only the fixed length/padding rule above; it never trial-decodes,
-URL-decodes or repairs spaces into plus signs.
+`:auto` selects the form only by the fixed length/padding rule above. No mode
+accepts a value in a form other than the selected one, URL-decodes it or repairs
+spaces into plus signs.
 
 Applications own session correlation, fresh unpredictable client nonces, callback
 error/result handling, expiry, replay prevention and continuation timing. A hash
