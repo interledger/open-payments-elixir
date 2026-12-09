@@ -18,6 +18,30 @@ defmodule OpenPayments.InteractionTest do
     assert :ok = Interaction.verify_hash(expected, @context ++ [encoding: :base64url])
   end
 
+  test "default verification accepts GNAP base64url and padded Base64 callbacks" do
+    for encoding <- ["base64", "base64url"] do
+      hash = @first["hashes"][encoding]
+      assert :ok = Interaction.verify_hash(hash, @context)
+      assert :ok = Interaction.verify_hash(hash, @context ++ [encoding: :auto])
+
+      for field <- @fields do
+        changed =
+          Keyword.update!(
+            @context,
+            field,
+            &(&1 <> if(field == :grant_endpoint, do: "x", else: "y"))
+          )
+
+        assert {:error,
+                %Error{
+                  operation: :verify_interaction_hash,
+                  code: "invalid_interaction_hash",
+                  validation_errors: [%{field: :hash}]
+                }} = Interaction.verify_hash(hash, changed)
+      end
+    end
+  end
+
   test "matches independently generated Node vectors for both explicit encodings and the default" do
     assert length(@fixture["vectors"]) >= 2
 
@@ -30,6 +54,8 @@ defmodule OpenPayments.InteractionTest do
         expected = vector["hashes"][Atom.to_string(encoding)]
         assert {:ok, ^expected} = Interaction.hash(context ++ [encoding: encoding])
         assert :ok = Interaction.verify_hash(expected, context ++ [encoding: encoding])
+        assert :ok = Interaction.verify_hash(expected, context ++ [encoding: :auto])
+        assert :ok = Interaction.verify_hash(expected, context)
       end
     end
   end
@@ -155,8 +181,24 @@ defmodule OpenPayments.InteractionTest do
     end
 
     for encoding <- [nil, "base64", :auto, :sha256, false] do
-      assert {:error, %Error{validation_errors: [%{field: :encoding}]}} =
-               Interaction.hash(@context ++ [encoding: encoding])
+      assert {:error,
+              %Error{
+                validation_errors: [%{field: :encoding, message: "must be base64 or base64url"}]
+              }} = Interaction.hash(@context ++ [encoding: encoding])
+    end
+
+    for encoding <- [nil, "base64", "auto", :sha256, false] do
+      assert {:error,
+              %Error{
+                operation: :verify_interaction_hash,
+                validation_errors: [
+                  %{field: :encoding, message: "must be auto, base64 or base64url"}
+                ]
+              }} =
+               Interaction.verify_hash(
+                 @first["hashes"]["base64"],
+                 @context ++ [encoding: encoding]
+               )
     end
   end
 
@@ -214,7 +256,12 @@ defmodule OpenPayments.InteractionTest do
                 %Error{
                   operation: :verify_interaction_hash,
                   code: nil,
-                  validation_errors: [%{field: :hash}]
+                  validation_errors: [
+                    %{
+                      field: :hash,
+                      message: "must be a canonical SHA-256 hash in the selected encoding"
+                    }
+                  ]
                 } = error} = Interaction.verify_hash(value, @context ++ [encoding: encoding])
 
         refute inspect(Map.from_struct(error)) =~ "private-hash"
@@ -222,18 +269,117 @@ defmodule OpenPayments.InteractionTest do
     end
   end
 
-  test "requires the selected encoding without padded, alphabet or URL-decoding fallback" do
+  # Errors cannot show whether decoding ran; the skip itself is the length-first
+  # ordering in canonical_hash?/2. This guards the resulting messages.
+  test "oversized callback hashes get the format error in every encoding" do
+    oversized = String.duplicate("A", 4_000_000)
+
+    for {encoding, message} <- [
+          {:auto, "must be a canonical SHA-256 hash in padded Base64 or unpadded base64url"},
+          {:base64, "must be a canonical SHA-256 hash in the selected encoding"},
+          {:base64url, "must be a canonical SHA-256 hash in the selected encoding"}
+        ] do
+      assert {:error, %Error{code: nil, validation_errors: [%{field: :hash, message: ^message}]}} =
+               Interaction.verify_hash(oversized, @context ++ [encoding: encoding])
+    end
+  end
+
+  test "auto detection rejects malformed, wrong-length and noncanonical callback hashes" do
     base64 = @first["hashes"]["base64"]
     base64url = @first["hashes"]["base64url"]
-    assert {:error, %Error{}} = Interaction.verify_hash(base64url, @context)
+    standard_alphabet = String.duplicate("A", 42) <> "+"
 
-    assert {:error, %Error{}} =
-             Interaction.verify_hash(base64, @context ++ [encoding: :base64url])
+    for value <- [
+          nil,
+          [],
+          1,
+          false,
+          "",
+          "private-hash",
+          binary_part(base64url, 0, 42),
+          base64url <> "A",
+          base64url <> "=",
+          base64url <> "==",
+          String.trim_trailing(base64, "="),
+          binary_part(base64, 0, 43) <> "A",
+          String.trim_trailing(base64, "=") <> "==",
+          standard_alphabet,
+          String.duplicate("A", 42) <> "/",
+          String.duplicate("A", 42) <> "B",
+          String.duplicate("A", 42) <> "B=",
+          String.duplicate("%", 43),
+          String.duplicate("%", 43) <> "=",
+          :binary.copy(<<255>>, 43),
+          Base.encode64(:binary.copy(<<0>>, 31)),
+          Base.encode64(:binary.copy(<<0>>, 33))
+        ] do
+      assert {:error,
+              %Error{
+                operation: :verify_interaction_hash,
+                code: nil,
+                validation_errors: [
+                  %{
+                    field: :hash,
+                    message:
+                      "must be a canonical SHA-256 hash in padded Base64 or unpadded base64url"
+                  }
+                ]
+              } = error} = Interaction.verify_hash(value, @context)
 
-    assert {:error, %Error{}} = Interaction.verify_hash(URI.encode_www_form(base64), @context)
+      refute inspect(Map.from_struct(error)) =~ "private-hash"
+    end
+  end
 
-    assert {:error, %Error{}} =
-             Interaction.verify_hash(String.replace(base64, "+", " "), @context)
+  test "verify reports option and context errors before callback hash format errors" do
+    for encoding <- [:auto, :base64, :base64url] do
+      assert {:error,
+              %Error{
+                operation: :verify_interaction_hash,
+                validation_errors: [%{field: :client_nonce}]
+              }} =
+               Interaction.verify_hash(
+                 "private-hash",
+                 Keyword.put(@context, :client_nonce, "") ++ [encoding: encoding]
+               )
+    end
+
+    assert {:error, %Error{validation_errors: [%{field: :encoding}]}} =
+             Interaction.verify_hash("private-hash", @context ++ [encoding: :bogus])
+
+    assert {:error, %Error{validation_errors: [%{field: :options}]}} =
+             Interaction.verify_hash(nil, nil)
+  end
+
+  test "strict encodings reject the other form and name it without exposing the value" do
+    base64 = @first["hashes"]["base64"]
+    base64url = @first["hashes"]["base64url"]
+
+    for {value, encoding, message} <- [
+          {base64url, :base64,
+           "is a canonical unpadded base64url SHA-256 hash; select encoding: :base64url or :auto"},
+          {base64, :base64url,
+           "is a canonical padded Base64 SHA-256 hash; select encoding: :base64 or :auto"}
+        ] do
+      assert {:error,
+              %Error{
+                operation: :verify_interaction_hash,
+                code: nil,
+                validation_errors: [%{field: :hash, message: ^message}]
+              } = error} = Interaction.verify_hash(value, @context ++ [encoding: encoding])
+
+      refute inspect(Map.from_struct(error)) =~ value
+    end
+  end
+
+  test "does not URL-decode or repair callback hashes under any encoding" do
+    base64 = @first["hashes"]["base64"]
+    assert base64 =~ ~r/[+\/]/
+
+    for encoding <- [:auto, :base64, :base64url],
+        value <- [URI.encode_www_form(base64), String.replace(base64, ~r/[+\/]/, " ")] do
+      assert {:error, %Error{validation_errors: [%{field: :hash}]}} =
+               Interaction.verify_hash(value, @context ++ [encoding: encoding])
+    end
   end
 
   test "reports only safe fields and does not retain contexts or hash values in errors" do
