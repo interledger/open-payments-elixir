@@ -269,7 +269,9 @@ defmodule OpenPayments.InteractionTest do
     end
   end
 
-  test "rejects oversized callback hashes by length in every encoding" do
+  # Errors cannot show whether decoding ran; the skip itself is the length-first
+  # ordering in canonical_hash?/2. This guards the resulting messages.
+  test "oversized callback hashes get the format error in every encoding" do
     oversized = String.duplicate("A", 4_000_000)
 
     for {encoding, message} <- [
