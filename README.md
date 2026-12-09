@@ -646,14 +646,26 @@ with :ok <- OpenPayments.Interaction.verify_hash(callback_params["hash"], hash_c
 end
 ```
 
-Default `encoding: :base64` produces canonical padded Base64, matching the
+Callback hashes are deployed in two encodings. Canonical padded Base64
+(`:base64`) matches the
 [Open Payments JavaScript example](https://openpayments.dev/identity/hash-verification/)
 and the [reviewed server implementation](https://github.com/interledger/rafiki/blob/main/packages/auth/src/interaction/routes.ts).
-Explicit `encoding: :base64url` produces unpadded base64url, as specified by
-[GNAP RFC 9635 §4.2.3](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.3).
-The Open Payments page's prose/example hash and executable JavaScript differ in
-encoding; the helper makes that choice explicit and never falls back to another
-format. Select it from trusted configuration. Only SHA-256 is supported.
+Canonical unpadded base64url (`:base64url`) is what
+[GNAP RFC 9635 §4.2.3](https://www.rfc-editor.org/rfc/rfc9635.html#section-4.2.3)
+specifies, and other GNAP authorization servers send that form. The Open
+Payments page's prose/example hash and executable JavaScript also differ in
+encoding.
+
+`verify_hash/2` defaults to `encoding: :auto`, the recommended setting when a
+client talks to more than one implementation. It picks the form from the
+received value's fixed length, not by trial decoding: a SHA-256 digest is 44
+characters ending in `=` as padded Base64 and 43 characters as unpadded
+base64url. The value must then be canonical in that form and equal the digest
+computed in that same form. Pass `encoding: :base64` or `encoding: :base64url`
+from trusted configuration to pin one profile. In a pinned mode, a validation
+error on `:hash` that names the other encoding means the server uses that
+profile. `hash/1` produces one form and defaults to `:base64`. Only SHA-256 is
+supported.
 
 The hash base uses the four ASCII values in order with LF separators and no
 trailing newline. Nonces/reference must be nonempty printable ASCII without
@@ -667,7 +679,8 @@ Pass the callback hash after your framework URL-decodes it once. Padded Base64
 contains `+`, `/` and `=`; a correctly encoded callback parameter preserves them.
 The helper rejects malformed/noncanonical encodings and compares equal-length
 canonical hashes using [OTP's constant-time comparison](https://www.erlang.org/doc/apps/crypto/crypto.html#hash_equals/2).
-It never guesses encodings or repairs spaces into plus signs.
+Detection uses only the fixed length/padding rule above; it never trial-decodes,
+URL-decodes or repairs spaces into plus signs.
 
 Applications own session correlation, fresh unpredictable client nonces, callback
 error/result handling, expiry, replay prevention and continuation timing. A hash

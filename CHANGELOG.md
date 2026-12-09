@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- `Interaction.verify_hash/2` now defaults to `encoding: :auto`. It accepts a
+  canonical padded Base64 or unpadded base64url (GNAP RFC 9635 §4.2.3) callback
+  hash, selected by the received value's fixed length, and compares it with the
+  digest encoded in that form. Callbacks from GNAP servers that use base64url,
+  such as Dassie, now verify with default options. Every previously accepted
+  value is still accepted. `hash/1` keeps its `:base64` default.
+- Pinned `:base64` and `:base64url` verification now names the other encoding
+  when the received hash is canonical in it, instead of a generic format error.
+
 ## 1.0.0
 
 Initial release.
