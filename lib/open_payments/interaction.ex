@@ -184,18 +184,20 @@ defmodule OpenPayments.Interaction do
     end
   end
 
+  # The length check precedes decoding so oversized input is never decoded.
   defp canonical_hash?(value, encoding) do
-    decoded =
-      case encoding do
-        :base64 -> Base.decode64(value)
-        :base64url -> Base.url_decode64(value, padding: false)
+    byte_size(value) == encoded_size(encoding) and
+      case decode(value, encoding) do
+        {:ok, digest} -> byte_size(digest) == 32 and encode(digest, encoding) == value
+        :error -> false
       end
-
-    case decoded do
-      {:ok, digest} -> byte_size(digest) == 32 and encode(digest, encoding) == value
-      :error -> false
-    end
   end
+
+  defp encoded_size(:base64), do: 44
+  defp encoded_size(:base64url), do: 43
+
+  defp decode(value, :base64), do: Base.decode64(value)
+  defp decode(value, :base64url), do: Base.url_decode64(value, padding: false)
 
   defp format_error(reason),
     do: invalid(:verify_interaction_hash, [issue(:hash, format_message(reason))])

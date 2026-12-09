@@ -269,6 +269,19 @@ defmodule OpenPayments.InteractionTest do
     end
   end
 
+  test "rejects oversized callback hashes by length in every encoding" do
+    oversized = String.duplicate("A", 4_000_000)
+
+    for {encoding, message} <- [
+          {:auto, "must be a canonical SHA-256 hash in padded Base64 or unpadded base64url"},
+          {:base64, "must be a canonical SHA-256 hash in the selected encoding"},
+          {:base64url, "must be a canonical SHA-256 hash in the selected encoding"}
+        ] do
+      assert {:error, %Error{code: nil, validation_errors: [%{field: :hash, message: ^message}]}} =
+               Interaction.verify_hash(oversized, @context ++ [encoding: encoding])
+    end
+  end
+
   test "auto detection rejects malformed, wrong-length and noncanonical callback hashes" do
     base64 = @first["hashes"]["base64"]
     base64url = @first["hashes"]["base64url"]
