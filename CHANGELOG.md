@@ -16,6 +16,14 @@
   base64url"; `hash/1` keeps "must be base64 or base64url". Add the
   `Interaction.verify_options/0` and `Interaction.context_option/0` types.
 
+### Testing
+
+- Add an opt-in `:live` suite (`test/integration/live/`) that runs all 17 HTTP
+  operations and five payment scenarios against the Interledger Test Wallet,
+  approving interactive grants in headless Chrome. It replaces the companion
+  CLI's live runner. Settings come from `OP_*` environment variables; without
+  them the tests are skipped. CI runs it on `main`, nightly and on demand.
+
 ## 1.0.0
 
 Initial release.

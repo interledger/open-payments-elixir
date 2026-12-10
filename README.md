@@ -2367,8 +2367,8 @@ CI repeats these checks on the supported Elixir/OTP pairs. Generated API docs ar
 written to `doc/index.html`; the package-consumer check is described below.
 
 After dependencies are installed, `mix test` runs without internet access,
-credentials, a database, or an external payment server. External integration tests
-are excluded by default.
+credentials, a database, or an external payment server. External `:integration`
+and [`:live`](#live-end-to-end-tests) tests are excluded by default.
 
 ## Contributing
 
@@ -2384,7 +2384,7 @@ shared fixtures under `test/support/` and `test/fixtures/`. Use controlled Req
 adapters for response cases and the local HTTP server for transmitted bytes,
 headers and signatures. Cover relevant success, invalid input, malformed response
 and failure paths. Keep new default tests independent of live providers; opt-in
-integration tests use `:integration`. For a focused iteration, for example:
+read-only provider checks use `:integration` and full live flows use `:live`. For a focused iteration, for example:
 
 ```sh
 mix test test/open_payments/incoming_payment_creation_test.exs
@@ -2452,9 +2452,82 @@ These checks only issue GET requests. Successful discovery verifies public
 response compatibility; a successful signed read additionally verifies that
 provider's acceptance of the configured signature and credential for that
 operation. Grant issuance, browser consent, signed request bodies, mutations and
-funded settlement require separate live acceptance and are not established by
-these checks. The offline complete-flow tests below cover protocol composition
-with a simulator.
+funded settlement are covered by the [live end-to-end tests](#live-end-to-end-tests).
+The offline complete-flow tests below cover protocol composition with a simulator.
+
+## Live end-to-end tests
+
+The `:live` suite in `test/integration/live/` runs complete payment flows against
+the [Interledger Test Wallet](https://wallet.interledger-test.dev), including
+interactive grant consent in headless Chrome. It is excluded from `mix test` and
+moves Test Wallet play money between your own test wallets.
+
+- `operations_test.exs` exercises all 17 HTTP operations of the bundled
+  specification: wallet and key discovery, grant request, continuation and
+  cancellation, token rotation and revocation, incoming-payment create, read
+  (signed and public), list and complete, quote create and read, outgoing-payment
+  create, read and list, and grant spent amounts. It also checks that the provider
+  rejects rotated-out and revoked tokens.
+- `scenarios_test.exs` runs each scenario in
+  [`test/integration/live/scenarios.json`](https://github.com/interledger/open-payments-elixir/blob/main/test/integration/live/scenarios.json),
+  one test per scenario ID: quote payments `eur-to-eur`, `gbp-to-gbp`,
+  `eur-to-gbp` and `gbp-to-eur`, and `hourly-stream`, which sends eight one-penny
+  contributions with one token under a GBP 10.00 hourly budget.
+
+Every test carries a `scenario` tag. An offline check
+(`test/open_payments/live_coverage_test.exs`) fails if a specification operation
+has no live test. Each flow verifies the interaction callback hash before
+continuing, waits for settlement, checks amounts and metadata, completes the
+incoming payment, then revokes its tokens and cancels its grants.
+
+### Setup
+
+1. Create a [Test Wallet](https://wallet.interledger-test.dev) account with a EUR
+   and a GBP wallet address, both at asset scale 2, and add play money to both.
+2. Generate a developer key for one of the wallets and keep the private key file.
+3. Install Chrome and a matching ChromeDriver (for example
+   `brew install --cask chromedriver`), or set `OP_CHROMEDRIVER`.
+
+Set these environment variables (never commit them):
+
+| Variable | Value |
+| --- | --- |
+| `OP_SENDER_WALLET` | Wallet address that pays in the operations tests |
+| `OP_RECEIVER_WALLET` | Wallet address that receives in the operations tests |
+| `OP_KEY_ID` | Key ID of the developer key |
+| `OP_PRIVATE_KEY` | Base64-encoded PEM, or PEM text, of the private key |
+| `OP_PRIVATE_KEY_FILE` | Alternative to `OP_PRIVATE_KEY`: path to the PEM file |
+| `OP_CLIENT_WALLET` | Optional: wallet the key belongs to; defaults to `OP_SENDER_WALLET` |
+| `OP_SENDER_LOGIN`, `OP_SENDER_PASSWORD` | Test Wallet login of the account owning the paying wallets |
+| `OP_EUR_WALLET`, `OP_GBP_WALLET` | EUR and GBP wallet addresses for the scenarios |
+
+The account behind `OP_SENDER_LOGIN` must own `OP_SENDER_WALLET`, `OP_EUR_WALLET`
+and `OP_GBP_WALLET`, because each of them approves an outgoing-payment grant.
+Then run:
+
+```sh
+mix test --only live
+mix test test/integration/live/scenarios_test.exs --include live
+```
+
+Tests whose variables are unset are reported as skipped, with the missing names.
+`OP_BROWSER_HEADFUL=1` shows the browser, `OP_CHROME_BINARY` selects Chrome, and
+`OP_LIVE_DEBUG_DIR` saves a screenshot when consent fails (it can show account
+details, so keep it local). Failure messages name the step, error kind, HTTP
+status and operation, never tokens, keys, URLs or provider payloads.
+
+Consent runs a loopback listener as the grant's finish URI, opens the provider's
+redirect in Chrome, logs in, clicks accept and reads the callback. The selectors
+match the Test Wallet UI used by the Go and Python SDK suites
+(`button[aria-label="accept"]`); a change to that UI needs a matching change in
+`test/support/live/consent.ex`.
+
+The CI workflow's `live` job runs `mix test --only live` on pushes to `main`,
+nightly and on manual dispatch, after the offline checks. It reads the variables
+above from repository secrets of the same names and is skipped when they are not
+set, so pull requests from forks never run it. Each run pays real Test Wallet
+balances, including provider fees and exchange spreads, so top up the wallets
+from time to time.
 
 ## Archive consumer verification
 
@@ -2540,7 +2613,9 @@ variants, both outgoing creation forms, completed sender/receiver amounts,
 incoming completion, token rotation/revocation and grant cancellation. Previous,
 revoked and cancelled-grant tokens were rejected by the provider. These results
 cover the deployed testnet profile; they do not establish compatibility with every
-provider or optional card, subject, directed-identity and recurring-grant scenario.
+provider or optional card, subject, directed-identity and recurring-grant scenario. The
+[live end-to-end tests](#live-end-to-end-tests) now run these checks from the SDK
+repository.
 
 ## Protocol baseline
 
