@@ -52,6 +52,44 @@ defmodule OpenPayments.InteroperabilityConfigTest do
              OpenPayments.WalletAddress.get(config.client, "http://localhost:3000/alice")
   end
 
+  test "enables explicit HTTPS wallet ports only through an explicit setting", %{env: env} do
+    port_wallet = "https://d6.localhost:28006/pay/dsusd"
+
+    for value <- [nil, "", "false"] do
+      input = Map.put(env, @prefix <> "ALLOW_WALLET_ADDRESS_PORT", value)
+
+      refute Client.allow_wallet_address_port?(
+               Interoperability.public_config(getter(input)).client
+             )
+
+      refute Client.allow_wallet_address_port?(
+               Interoperability.signed_config(getter(input)).client
+             )
+    end
+
+    input =
+      env
+      |> Map.put(@prefix <> "ALLOW_WALLET_ADDRESS_PORT", "true")
+      |> Map.put(@prefix <> "WALLET_ADDRESS", port_wallet)
+
+    public = Interoperability.public_config(getter(input))
+    assert Client.allow_wallet_address_port?(public.client)
+    refute Client.allow_http?(public.client)
+
+    signed = Interoperability.signed_config(getter(input))
+    assert Client.wallet_address(signed.client) == port_wallet
+
+    for value <- ["TRUE", "1", "yes"] do
+      input = Map.put(env, @prefix <> "ALLOW_WALLET_ADDRESS_PORT", value)
+
+      assert_raise ExUnit.AssertionError,
+                   ~r/ALLOW_WALLET_ADDRESS_PORT must be true, false, blank or unset/,
+                   fn ->
+                     Interoperability.public_config(getter(input))
+                   end
+    end
+  end
+
   test "explicit runs fail for missing or blank settings instead of silently skipping", %{
     env: env
   } do

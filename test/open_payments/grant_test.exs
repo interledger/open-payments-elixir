@@ -107,6 +107,22 @@ defmodule OpenPayments.GrantTest do
     refute Map.has_key?(@payload, "client")
   end
 
+  test "injects a port-bearing HTTPS wallet identity when allow_wallet_address_port is enabled" do
+    client =
+      client(
+        wallet_address: "https://d6.localhost:28006/pay/dsusd",
+        allow_wallet_address_port: true,
+        adapter: TransportAdapter
+      )
+
+    respond(@approved, fn request ->
+      assert Jason.decode!(request.body)["client"] == "https://d6.localhost:28006/pay/dsusd"
+    end)
+
+    assert {:ok, grant} = Grant.request(client, @url, @payload)
+    assert GrantResponse.approved?(grant)
+  end
+
   test "preserves explicit wallet string/object identities and display metadata without discovery" do
     client = client(adapter: TransportAdapter)
 

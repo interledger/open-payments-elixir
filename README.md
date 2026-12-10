@@ -90,6 +90,25 @@ Production discovery identifiers follow the [wallet-address URL rules](https://o
 HTTPS without user-info, explicit port, query or fragment. HTTP development URLs
 may include a local port when enabled. This request-side policy is stricter than
 Node's generic URL handling; the response model continues to follow its URI schema.
+
+Some development and staging servers serve HTTPS wallet addresses on a port other
+than 443, for example Dassie dev nodes without their port-443 proxy. Open Payments
+says such URLs are not valid wallet addresses, so accepting them is a separate
+opt-in:
+
+```elixir
+{:ok, client} = OpenPayments.Client.new_public(allow_wallet_address_port: true)
+{:ok, wallet} = OpenPayments.WalletAddress.get(client, "https://d6.localhost:28006/pay/dsusd")
+```
+
+`allow_wallet_address_port` (default `false`) applies to `get/2`, `get_keys/2` and
+the `wallet_address` of `new_authenticated/1`. It does not imply `allow_http`, and
+it leaves the other rules in place: no user-info, query or fragment. A default or
+empty port normalizes away (`https://host:443/alice` becomes `https://host/alice`).
+Payment pointers never accept a port ([syntax](https://paymentpointers.org/syntax/)),
+so pass the full HTTPS URL. Resource URLs, such as grant and payment endpoints,
+accept HTTPS ports without this option.
+
 Automatic payment-pointer resolution is an Elixir convenience. Redirects are not
 followed. Grant/token management, incoming-payment operations, quote operations
 and outgoing-payment create/read/list and grant-spent operations are available.
@@ -210,7 +229,11 @@ configuration error without retaining rejected values or generating a replacemen
 key. No key source is guessed from a string.
 
 The constructor accepts the same HTTP options as `new_public/1`. Wallet identities
-use the same URL/payment-pointer rules as discovery and are normalized once.
+use the same URL/payment-pointer rules as discovery, including the
+`allow_http` and `allow_wallet_address_port` opt-ins, and are normalized once.
+`Grant.request/3` already fills a map payload's missing `client` with that
+normalized identity, so this also covers a development wallet on an HTTPS port.
+A typed `GrantRequest` always carries its own `client`.
 Construction makes no HTTP requests and does not check wallet/key registration.
 Client inspection omits the identity, key and custom headers. Access tokens remain
 per-call data rather than client state. Public reads stay unsigned, following
@@ -2409,6 +2432,11 @@ Run public discovery against a testnet wallet URL or payment pointer:
 export OPEN_PAYMENTS_INTEGRATION_WALLET_ADDRESS='$wallet.example.com/alice'
 mix test test/integration/discovery_test.exs --include integration
 ```
+
+For a development wallet on an HTTPS port other than 443, also set
+`OPEN_PAYMENTS_INTEGRATION_ALLOW_WALLET_ADDRESS_PORT=true`. Both checks then
+build their clients with `allow_wallet_address_port: true`. Accepted values are
+`true` and `false`; unset or blank means `false`, and anything else fails the run.
 
 These two checks use real HTTPS requests for wallet information and its JWKS.
 They need no private key or access token. Provider URLs come from configuration

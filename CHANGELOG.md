@@ -2,8 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- `Client.new_public/1` and `new_authenticated/1` accept
+  `allow_wallet_address_port: true` (default `false`). It allows an explicit port
+  in HTTPS wallet-address URLs for `WalletAddress.get/2`, `get_keys/2` and the
+  authenticated client's `wallet_address`; `Grant.request/3` map payloads that
+  omit `client` then get that identity, as before. The option serves development
+  and staging servers off port 443, such as Dassie dev nodes. It is
+  non-conforming: the
+  [Open Payments wallet-address rules](https://openpayments.dev/concepts/wallet-addresses/)
+  forbid a port. Default behavior is unchanged, and payment pointers still reject
+  ports. Add `Client.allow_wallet_address_port?/1`.
+
 ### Changed
 
+- The wallet URL validation message now names the port opt-ins and the valid
+  port range: "must be a wallet URL without user-info, query or fragment, and
+  without a port unless allow_http (HTTP) or allow_wallet_address_port (HTTPS) is
+  enabled; ports must be 1 to 65535".
+- Wallet-address URLs reject port 0, including HTTP development URLs with
+  `allow_http`.
 - `Interaction.verify_hash/2` now defaults to `encoding: :auto`. It accepts a
   canonical padded Base64 or unpadded base64url (GNAP RFC 9635 §4.2.3) callback
   hash, selected by the received value's fixed length, and compares it with the

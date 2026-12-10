@@ -5,8 +5,10 @@ defmodule OpenPayments.WalletAddress do
   Discovery uses an unsigned GET and validates the returned wallet information.
   Production identifiers use HTTPS without user-info, explicit port, query, or
   fragment. With HTTP explicitly enabled on the client, HTTP URLs and local ports
-  are accepted for development. Paths and returned server URLs are not inferred
-  from a provider's layout. Redirects are returned as HTTP errors.
+  are accepted for development. With `allow_wallet_address_port` enabled, HTTPS
+  URLs may carry an explicit port for development or staging servers; this is not
+  a conforming wallet address. Payment pointers never accept a port. Paths and
+  returned server URLs are not inferred from a provider's layout. Redirects are returned as HTTP errors.
   """
 
   alias OpenPayments.{Client, Error}
@@ -14,7 +16,14 @@ defmodule OpenPayments.WalletAddress do
   alias OpenPayments.Types.{JWKS, WalletAddress}
   alias OpenPayments.WalletAddress.URL
 
-  @doc "Fetches and validates public wallet information without signing the request."
+  @doc """
+  Fetches and validates public wallet information without signing the request.
+
+  Deviation: with the client's `allow_wallet_address_port: true`, an HTTPS wallet
+  URL may carry an explicit port, which the
+  [Open Payments wallet-address rules](https://openpayments.dev/concepts/wallet-addresses/)
+  forbid. Use it only for development or staging servers off port 443.
+  """
   @spec get(Client.t(), String.t()) :: {:ok, WalletAddress.t()} | {:error, Error.t()}
   def get(client, address),
     do: fetch(client, address, :get_wallet_address, &WalletAddress.from_map/1)
@@ -27,6 +36,9 @@ defmodule OpenPayments.WalletAddress do
   is unsigned, does not follow redirects or cache keys, and validates each public
   key using the shared schema. Key selection and signature verification are
   separate from discovery.
+
+  Deviation: the client's `allow_wallet_address_port: true` also applies here; see
+  `get/2`.
   """
   @spec get_keys(Client.t(), String.t()) :: {:ok, JWKS.t()} | {:error, Error.t()}
   def get_keys(client, address),
@@ -34,7 +46,7 @@ defmodule OpenPayments.WalletAddress do
 
   defp fetch(client, address, operation, decoder) do
     with {:ok, client} <- Client.validate(client),
-         {:ok, url} <- URL.prepare(address, Client.allow_http?(client)),
+         {:ok, url} <- URL.prepare(address, client),
          {:ok, response} <- Client.request(client, :get, resource_url(url, operation)),
          {:ok, data} <- JSON.decode(response, [200], operation),
          {:ok, resource} <- decode(data, response.status, decoder) do
