@@ -82,9 +82,11 @@ defmodule OpenPayments.InteroperabilityConfigTest do
     for value <- ["TRUE", "1", "yes"] do
       input = Map.put(env, @prefix <> "ALLOW_WALLET_ADDRESS_PORT", value)
 
-      assert_raise ExUnit.AssertionError, ~r/ALLOW_WALLET_ADDRESS_PORT must be/, fn ->
-        Interoperability.public_config(getter(input))
-      end
+      assert_raise ExUnit.AssertionError,
+                   ~r/ALLOW_WALLET_ADDRESS_PORT must be true, false, blank or unset/,
+                   fn ->
+                     Interoperability.public_config(getter(input))
+                   end
     end
   end
 

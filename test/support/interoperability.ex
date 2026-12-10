@@ -54,7 +54,7 @@ defmodule OpenPayments.Test.Interoperability do
     case get_env.(@prefix <> "ALLOW_WALLET_ADDRESS_PORT") do
       value when value in [nil, "", "false"] -> []
       "true" -> [allow_wallet_address_port: true]
-      _other -> flunk(@prefix <> "ALLOW_WALLET_ADDRESS_PORT must be true, false or unset")
+      _other -> flunk(@prefix <> "ALLOW_WALLET_ADDRESS_PORT must be true, false, blank or unset")
     end
   end
 
