@@ -9,8 +9,9 @@ defmodule OpenPayments.Types.OutgoingLimits do
   in grant requests. This codec leaves the decision to the auth server, in grant
   requests and in decoded grant, grant-continuation and token-rotation responses.
   Server behavior varies: at the revisions checked, [Rafiki][rafiki] rejects the
-  grant with HTTP 400 `invalid_request` and [Dassie][dassie] lets the debit limit
-  cap spending. Quote and outgoing-payment creation still take exactly one amount.
+  grant with HTTP 400 `invalid_request` and [Dassie][dassie] accepts it and
+  enforces both limits. Quote and outgoing-payment creation still accept at most
+  one amount, never both.
 
   [spec]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
   [rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts

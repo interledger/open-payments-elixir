@@ -861,12 +861,12 @@ be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
 `anyOf` of open objects, so both amounts together are valid. Node SDK 7.4.0
 refuses that in grant requests; this SDK leaves the decision to the auth server.
 Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
-a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] lets the
-debit limit cap spending. Grant, grant-continuation and token-rotation responses
-that grant both also decode. Quote and outgoing-payment creation still take
-exactly one amount. Amount fields are validated whenever present, and decoding
-reports every invalid field. Optional-field omission becomes nil; explicit JSON
-null is rejected.
+a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] accepts
+it and enforces both limits. Grant, grant-continuation and token-rotation
+responses that grant both also decode. Quote and outgoing-payment creation still
+accept at most one amount, never both. Amount fields are validated whenever
+present, and `OutgoingLimits.from_map/1` reports every invalid limit field.
+Optional-field omission becomes nil; explicit JSON null is rejected.
 
 [limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
 [limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts

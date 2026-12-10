@@ -21,11 +21,11 @@
   and `receiveAmount` together, as the
   [1.5.1 `limits-outgoing` `anyOf`][limits-spec-1.5.1] allows. `Grant.request/3`
   sends such limits and the auth server decides. At the revisions checked,
-  [Rafiki][limits-rafiki] rejects them with HTTP 400 and [Dassie][limits-dassie]
-  applies the debit limit. Grant, grant-continuation and token-rotation responses
-  that grant both no longer fail to decode. This differs from Node SDK 7.4.0,
-  which refuses both in grant requests. Quote and outgoing-payment creation still
-  take exactly one amount.
+  [Rafiki][limits-rafiki] rejects them with HTTP 400, and [Dassie][limits-dassie]
+  accepts them and enforces both limits. Grant, grant-continuation and
+  token-rotation responses that grant both no longer fail to decode. This differs
+  from Node SDK 7.4.0, which refuses both in grant requests. Quote and
+  outgoing-payment creation still accept at most one amount, never both.
 - `OutgoingLimits.from_map/1` reports every invalid field (receiver, interval,
   extensions, then each amount), matching `validate/1`, instead of stopping at
   the first invalid amount.
