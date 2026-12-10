@@ -2100,9 +2100,9 @@ payment.received_amount.value
 ```
 
 Required fields are `id`, `walletAddress`, `completed`, `receivedAmount` and
-`createdAt`. The model does not fill the schema's `completed` default: one bundled
-standalone example omits that required field and is explicitly tested as invalid.
-All valid list/completion examples round trip unchanged.
+`createdAt`. The model does not fill the schema's `completed` default, so a
+payment without `completed` is invalid. All bundled standalone, list and
+completion examples round trip unchanged.
 
 Amounts become typed `Amount` structs. Optional `incomingAmount`, `expiresAt` and
 JSON-object `metadata` become nil when omitted; explicit null is invalid. Empty
@@ -2550,7 +2550,7 @@ passing these tests does not establish final-GNAP-profile or live ASE compatibil
 
 The SDK supports Elixir 1.17 and later on compatible OTP versions. CI checks
 Elixir 1.17 / OTP 26, Elixir 1.19 / OTP 28 and Elixir 1.20 / OTP 29. It implements
-all 17 HTTP operations in the bundled Open Payments 1.5.0 specification.
+all 17 HTTP operations in the bundled Open Payments 1.5.1 specification.
 
 The primary behavioral reference is
 [Node SDK 7.4.0](https://github.com/interledger/open-payments-node/tree/8391a1c9e33ee157d918f753f7c06d7ce3e2fd80/packages/open-payments).
@@ -2572,7 +2572,7 @@ provider or optional card, subject, directed-identity and recurring-grant scenar
 
 ## Protocol baseline
 
-The SDK targets Open Payments specification 1.5.0. Its specification artifacts are
+The SDK targets Open Payments specification 1.5.1. Its specification artifacts are
 bundled with the package; consumers do not need Git submodules.
 
 The source of truth is the shared

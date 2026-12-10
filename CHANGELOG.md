@@ -17,6 +17,12 @@
 
 ### Changed
 
+- Bundle the Open Payments 1.5.1 specifications
+  ([`e09424b`](https://github.com/interledger/open-payments-specifications/tree/v1.5.1)).
+  Only examples and wording changed from 1.5.0: example domains, "financial
+  service provider" terminology, and `completed` in one incoming-payment example.
+  No schema changed. That example now decodes and round-trips; a payment without
+  `completed` is still rejected.
 - The wallet URL validation message now names the port opt-ins and the valid
   port range: "must be a wallet URL without user-info, query or fragment, and
   without a port unless allow_http (HTTP) or allow_wallet_address_port (HTTPS) is
