@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,3 +41,56 @@ jobs:
       - run: mix docs --warnings-as-errors
       - run: elixir scripts/check_package.exs
       - run: mix dialyzer
+
+  # Full payment flows against the Interledger Test Wallet, including headless
+  # browser consent. Runs on main, nightly and on demand; never on pull requests,
+  # whose forks have no secrets. Skipped when the live secrets are not configured.
+  live:
+    needs: checks
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: live-testnet
+      cancel-in-progress: false
+    env:
+      OP_SENDER_WALLET: ${{ secrets.OP_SENDER_WALLET }}
+      OP_RECEIVER_WALLET: ${{ secrets.OP_RECEIVER_WALLET }}
+      OP_CLIENT_WALLET: ${{ secrets.OP_CLIENT_WALLET }}
+      OP_KEY_ID: ${{ secrets.OP_KEY_ID }}
+      OP_PRIVATE_KEY: ${{ secrets.OP_PRIVATE_KEY }}
+      OP_SENDER_LOGIN: ${{ secrets.OP_SENDER_LOGIN }}
+      OP_SENDER_PASSWORD: ${{ secrets.OP_SENDER_PASSWORD }}
+      OP_EUR_WALLET: ${{ secrets.OP_EUR_WALLET }}
+      OP_GBP_WALLET: ${{ secrets.OP_GBP_WALLET }}
+    steps:
+      - id: settings
+        name: Check live settings
+        run: |
+          for name in OP_SENDER_WALLET OP_RECEIVER_WALLET OP_KEY_ID OP_PRIVATE_KEY OP_SENDER_LOGIN OP_SENDER_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::notice::Live tests skipped: repository secret $name is not set"
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20'
+          otp-version: '29'
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: beam-${{ runner.os }}-1.20-29-${{ hashFiles('mix.lock') }}
+      - if: steps.settings.outputs.enabled == 'true'
+        run: mix deps.get --check-locked
+      # ubuntu-latest ships Chrome and a matching ChromeDriver ($CHROMEWEBDRIVER).
+      - if: steps.settings.outputs.enabled == 'true'
+        run: mix test --only live --trace
