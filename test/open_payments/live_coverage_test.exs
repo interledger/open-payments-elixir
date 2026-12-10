@@ -25,6 +25,12 @@ defmodule OpenPayments.LiveCoverageTest do
     assert MapSet.disjoint?(MapSet.new(ids), MapSet.new(Map.keys(Live.scenarios())))
   end
 
+  test "the scenario test generates one tagged test per manifest scenario" do
+    source = File.read!(Path.join(@live_dir, "scenarios_test.exs"))
+    assert source =~ "for {id, recipe} <- Live.scenarios()"
+    assert source =~ "@tag scenario: id"
+  end
+
   defp live_tags(path, name) do
     path
     |> files()
