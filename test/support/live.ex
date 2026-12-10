@@ -27,7 +27,8 @@ defmodule OpenPayments.Test.Live do
   @external_resource @manifest_path
 
   @groups %{
-    signing: ~w(OP_SENDER_WALLET OP_RECEIVER_WALLET OP_KEY_ID),
+    signing: ~w(OP_KEY_ID),
+    wallets: ~w(OP_SENDER_WALLET OP_RECEIVER_WALLET),
     consent: ~w(OP_SENDER_LOGIN OP_SENDER_PASSWORD),
     currencies: ~w(OP_EUR_WALLET OP_GBP_WALLET)
   }
@@ -62,8 +63,11 @@ defmodule OpenPayments.Test.Live do
       end)
 
     missing =
-      if :signing in groups and not Enum.any?(@key_sources, &set?(get_env, &1)),
-        do: missing ++ ["OP_PRIVATE_KEY or OP_PRIVATE_KEY_FILE"],
+      if :signing in groups,
+        do:
+          missing ++
+            one_of(get_env, @key_sources) ++
+            one_of(get_env, ~w(OP_CLIENT_WALLET OP_SENDER_WALLET)),
         else: missing
 
     if missing != [], do: "live test settings missing: " <> Enum.join(missing, ", ")
@@ -140,8 +144,8 @@ defmodule OpenPayments.Test.Live do
     )
   end
 
-  @doc "Requests a grant that the provider issues without interaction."
-  def grant!(%__MODULE__{client: client}, wallet, access) do
+  @doc "Requests a grant that the provider issues without interaction; tracks it as `name`."
+  def grant!(%__MODULE__{client: client} = config, name, wallet, access) do
     grant =
       ok!(
         Grant.request(client, wallet.auth_server, %{"access_token" => %{"access" => access}}),
@@ -149,15 +153,16 @@ defmodule OpenPayments.Test.Live do
       )
 
     assert %AccessToken{} = grant.access_token, "Expected a non-interactive grant"
+    track(config, name, grant.access_token, grant.continue)
     grant
   end
 
   @doc """
   Requests an interactive grant, approves it in headless Chrome, verifies the
   callback hash and continues. Returns the continuation response (token and the
-  latest continuation for cancellation).
+  latest continuation for cancellation), tracked as `name`.
   """
-  def interactive_grant!(%__MODULE__{client: client} = config, wallet, access) do
+  def interactive_grant!(%__MODULE__{client: client} = config, name, wallet, access) do
     {finish_uri, stop} = Consent.listen()
 
     try do
@@ -176,7 +181,9 @@ defmodule OpenPayments.Test.Live do
         |> ok!("interactive grant request")
 
       received_at = System.monotonic_time(:millisecond)
-      assert is_nil(grant.access_token) and is_binary(grant.interact.redirect)
+
+      assert is_nil(grant.access_token) and is_binary(grant.interact.redirect),
+             "Expected a pending grant with an interaction redirect"
 
       %{"interact_ref" => ref, "hash" => hash} =
         Consent.approve!(grant.interact.redirect, finish_uri, config.login, config.password)
@@ -199,16 +206,39 @@ defmodule OpenPayments.Test.Live do
         ok!(Grant.continue(client, grant.continue, %{"interact_ref" => ref}), "grant continue")
 
       assert %AccessToken{} = continued.access_token, "Expected a token after consent"
+      track(config, name, continued.access_token, continued.continue)
       continued
     after
       stop.()
     end
   end
 
+  @doc """
+  Registers best-effort cleanup under `name`, so a failing test still revokes the
+  token and cancels the grant. Call again with the same name after rotation.
+  """
+  def track(
+        %__MODULE__{client: client},
+        name,
+        %AccessToken{} = token,
+        %Continuation{} = continuation
+      ) do
+    ExUnit.Callbacks.on_exit({__MODULE__, name}, fn ->
+      _ = Token.revoke(client, token)
+      _ = Grant.cancel(client, continuation)
+    end)
+  end
+
   @doc "Revokes the token and cancels its grant, asserting both succeed."
-  def retire!(%__MODULE__{client: client}, %AccessToken{} = token, %Continuation{} = continuation) do
-    assert :ok = ok!(Token.revoke(client, token), "token revoke")
-    assert :ok = ok!(Grant.cancel(client, continuation), "grant cancel")
+  def retire!(
+        %__MODULE__{client: client},
+        name,
+        %AccessToken{} = token,
+        %Continuation{} = continuation
+      ) do
+    ok!(Token.revoke(client, token), "token revoke")
+    ok!(Grant.cancel(client, continuation), "grant cancel")
+    ExUnit.Callbacks.on_exit({__MODULE__, name}, fn -> :ok end)
   end
 
   @doc """
@@ -275,6 +305,10 @@ defmodule OpenPayments.Test.Live do
       end
 
     ok!(source, "private key")
+  end
+
+  defp one_of(get_env, names) do
+    if Enum.any?(names, &set?(get_env, &1)), do: [], else: [Enum.join(names, " or ")]
   end
 
   defp set?(get_env, name), do: not is_nil(optional(get_env, name))

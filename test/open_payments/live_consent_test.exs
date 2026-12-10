@@ -48,4 +48,36 @@ defmodule OpenPayments.LiveConsentTest do
       stop.()
     end
   end
+
+  test "the listener closes when the test process that opened it exits" do
+    parent = self()
+
+    owner =
+      spawn(fn ->
+        {finish_uri, _stop} = Consent.listen()
+        send(parent, {:port, URI.parse(finish_uri).port})
+        receive do: (:exit -> :ok)
+      end)
+
+    assert_receive {:port, port}
+    assert {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [], 1_000)
+    :gen_tcp.close(socket)
+    send(owner, :exit)
+    assert eventually_refused?(port)
+  end
+
+  defp eventually_refused?(port, attempts \\ 20) do
+    case :gen_tcp.connect(~c"127.0.0.1", port, [], 200) do
+      {:error, :econnrefused} ->
+        true
+
+      {:ok, socket} when attempts > 0 ->
+        :gen_tcp.close(socket)
+        Process.sleep(50)
+        eventually_refused?(port, attempts - 1)
+
+      _ ->
+        false
+    end
+  end
 end

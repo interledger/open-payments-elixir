@@ -5,7 +5,7 @@ defmodule OpenPayments.Test.Live.WebDriver do
   # find visible elements, type and click. Typed text is never logged or returned.
 
   @derive {Inspect, only: []}
-  defstruct [:port, :os_pid, :base, :session]
+  defstruct [:port, :os_pid, :base, :session, :watcher]
 
   @ready_timeout 15_000
 
@@ -24,14 +24,22 @@ defmodule OpenPayments.Test.Live.WebDriver do
 
     {:os_pid, os_pid} = Port.info(port, :os_pid)
     driver = %__MODULE__{port: port, os_pid: os_pid, base: "http://127.0.0.1:#{driver_port}"}
+    # `after` blocks don't run when ExUnit kills a timed-out test, so a watcher
+    # ends the browser and ChromeDriver if the calling process dies.
+    caller = self()
+    driver = %{driver | watcher: spawn(fn -> watch(Process.monitor(caller), driver) end)}
 
     try do
       await_ready!(driver, System.monotonic_time(:millisecond) + @ready_timeout)
       capabilities = %{"browserName" => "chrome", "goog:chromeOptions" => chrome_options()}
 
       case call(driver, :post, "/session", %{"capabilities" => %{"alwaysMatch" => capabilities}}) do
-        {:ok, %{"sessionId" => session}} -> %{driver | session: session}
-        {:error, reason} -> raise "ChromeDriver could not start Chrome: #{reason}"
+        {:ok, %{"sessionId" => session}} ->
+          send(driver.watcher, {:session, session})
+          %{driver | session: session}
+
+        {:error, reason} ->
+          raise "ChromeDriver could not start Chrome: #{reason}"
       end
     rescue
       error ->
@@ -42,10 +50,30 @@ defmodule OpenPayments.Test.Live.WebDriver do
 
   @doc "Ends the browser session and the ChromeDriver process."
   def stop(%__MODULE__{} = driver) do
+    send(driver.watcher, :stop)
+    shutdown(driver)
+
+    try do
+      Port.close(driver.port)
+    rescue
+      # The port closes by itself once ChromeDriver exits.
+      ArgumentError -> :ok
+    end
+
+    :ok
+  end
+
+  defp watch(ref, driver) do
+    receive do
+      {:session, session} -> watch(ref, %{driver | session: session})
+      :stop -> :ok
+      {:DOWN, ^ref, :process, _pid, _reason} -> shutdown(driver)
+    end
+  end
+
+  defp shutdown(driver) do
     if driver.session, do: call(driver, :delete, "/session/#{driver.session}")
     System.cmd("kill", [Integer.to_string(driver.os_pid)], stderr_to_stdout: true)
-    if Port.info(driver.port), do: Port.close(driver.port)
-    :ok
   end
 
   def navigate!(driver, url), do: session!(driver, :post, "/url", %{"url" => url})
@@ -68,8 +96,10 @@ defmodule OpenPayments.Test.Live.WebDriver do
     end
   end
 
-  def type!(driver, element, text),
-    do: session!(driver, :post, "/element/#{element}/value", %{"text" => text})
+  def type!(driver, element, text) do
+    session!(driver, :post, "/element/#{element}/clear", %{})
+    session!(driver, :post, "/element/#{element}/value", %{"text" => text})
+  end
 
   def click!(driver, element), do: session!(driver, :post, "/element/#{element}/click", %{})
 

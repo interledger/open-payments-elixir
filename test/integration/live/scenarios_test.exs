@@ -2,6 +2,9 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
   # Runs every scenario in `scenarios.json` against a live provider, one test per
   # scenario ID. Ported from the companion CLI's live runner
   # (adrianboros/open-payments-elixir-snippets, scripts/live_scenarios.py).
+  #
+  # Every assertion carries a message: ExUnit prints compared values otherwise,
+  # and these include wallet and resource URLs.
   use ExUnit.Case, async: false
 
   alias OpenPayments.{IncomingPayment, OutgoingPayment, Quote, WalletAddress}
@@ -48,7 +51,7 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
     receiver_token = receiver_grant.access_token
 
     sender_grant =
-      Live.interactive_grant!(config, sender, [
+      Live.interactive_grant!(config, :sender, sender, [
         %{"type" => "quote", "actions" => ["create", "read"]},
         %{
           "type" => "outgoing-payment",
@@ -69,8 +72,9 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
       )
       |> Live.ok!("quote create")
 
-    assert Live.same_amount?(quote.receive_amount, receive_amount)
-    assert quote.debit_amount.asset_code == sender.asset_code
+    assert Live.same_amount?(quote.receive_amount, receive_amount) and
+             quote.debit_amount.asset_code == sender.asset_code,
+           "The quote does not receive the scenario amount in the sender's asset"
 
     assert String.to_integer(quote.debit_amount.value) <= String.to_integer(max_debit["value"]),
            "The quote's debit amount exceeds the scenario's maximum debit"
@@ -94,11 +98,15 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
         receive_amount
       )
 
-    assert sent.debit_amount == quote.debit_amount
-    assert sent.metadata == metadata and received.metadata == metadata
-    complete!(config, incoming.id, receiver_token, receive_amount)
-    Live.retire!(config, sender_token, sender_grant.continue)
-    Live.retire!(config, receiver_token, receiver_grant.continue)
+    assert sent.debit_amount == quote.debit_amount, "The payment did not debit the quote"
+
+    assert sent.metadata == metadata and received.metadata == metadata,
+           "Payment metadata changed in transit"
+
+    # The provider completes an incoming payment once its incoming amount arrives.
+    assert received.completed == true, "The paid incoming payment is not completed"
+    Live.retire!(config, :sender, sender_token, sender_grant.continue)
+    Live.retire!(config, :receiver, receiver_token, receiver_grant.continue)
   end
 
   # Web Monetization-style stream: one grant with an hourly debit budget and one
@@ -118,7 +126,7 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
     interval = "R/#{start}/#{recipe["intervalDuration"]}"
 
     sender_grant =
-      Live.interactive_grant!(config, sender, [
+      Live.interactive_grant!(config, :sender, sender, [
         %{
           "type" => "outgoing-payment",
           "actions" => ["create", "read"],
@@ -129,9 +137,11 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
 
     sender_token = sender_grant.access_token
 
-    assert [%AccessOutgoing{limits: %OutgoingLimits{} = limits}] = sender_token.access
-    assert limits.interval == interval
-    assert Live.same_amount?(limits.debit_amount, budget)
+    assert match?(
+             [%AccessOutgoing{limits: %OutgoingLimits{interval: ^interval}}],
+             sender_token.access
+           ) and Live.same_amount?(hd(sender_token.access).limits.debit_amount, budget),
+           "The issued token does not carry the requested hourly budget"
 
     starts =
       Enum.reduce(1..recipe["count"], [], fn index, starts ->
@@ -157,7 +167,8 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
           )
           |> Live.ok!("contribution #{index}")
 
-        assert Live.same_amount?(outgoing.debit_amount, debit)
+        assert Live.same_amount?(outgoing.debit_amount, debit),
+               "Contribution #{index} debits a different amount"
 
         Live.await_delivery!(
           config,
@@ -173,7 +184,8 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
 
     assert starts
            |> Enum.chunk_every(2, 1, :discard)
-           |> Enum.all?(fn [b, a] -> b - a >= spacing_ms end)
+           |> Enum.all?(fn [b, a] -> b - a >= spacing_ms end),
+           "Contributions started closer than the minimum spacing"
 
     total = contribution * recipe["count"]
 
@@ -184,15 +196,26 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
       )
       |> Live.ok!("grant spent amounts")
 
-    assert Live.same_amount?(spent.spent_debit_amount, Live.amount(sender, total))
-    complete!(config, incoming.id, receiver_token, Live.amount(receiver, total))
-    Live.retire!(config, sender_token, sender_grant.continue)
-    Live.retire!(config, receiver_token, receiver_grant.continue)
+    assert Live.same_amount?(spent.spent_debit_amount, Live.amount(sender, total)),
+           "Grant spent amount differs from the contributions"
+
+    # An incoming payment without an amount stays open until completed.
+    completed =
+      client
+      |> IncomingPayment.complete(incoming.id, access_token: receiver_token)
+      |> Live.ok!("incoming complete")
+
+    assert completed.completed == true and
+             Live.same_amount?(completed.received_amount, Live.amount(receiver, total)),
+           "The completed stream did not receive every contribution"
+
+    Live.retire!(config, :sender, sender_token, sender_grant.continue)
+    Live.retire!(config, :receiver, receiver_token, receiver_grant.continue)
   end
 
   defp incoming!(config, receiver, incoming_amount, metadata) do
     grant =
-      Live.grant!(config, receiver, [
+      Live.grant!(config, :receiver, receiver, [
         %{
           "type" => "incoming-payment",
           "actions" => ["create", "read", "complete"],
@@ -212,16 +235,6 @@ defmodule OpenPayments.Integration.Live.ScenariosTest do
       |> Live.ok!("incoming create")
 
     {grant, incoming}
-  end
-
-  defp complete!(config, incoming_id, token, expected) do
-    completed =
-      config.client
-      |> IncomingPayment.complete(incoming_id, access_token: token)
-      |> Live.ok!("incoming complete")
-
-    assert completed.completed == true
-    assert Live.same_amount?(completed.received_amount, expected)
   end
 
   defp now, do: System.monotonic_time(:millisecond)

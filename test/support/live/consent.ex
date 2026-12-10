@@ -21,6 +21,9 @@ defmodule OpenPayments.Test.Live.Consent do
   @accept "button[aria-label='accept']"
   @timeout 120_000
   @poll 250
+  # Retry a login or accept click that left the page unchanged, e.g. a click that
+  # landed before the page finished hydrating.
+  @retry_after 5_000
 
   @doc "Starts a loopback callback listener; returns its finish URI and a stop function."
   def listen do
@@ -28,15 +31,10 @@ defmodule OpenPayments.Test.Live.Consent do
       :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
 
     {:ok, port} = :inet.port(socket)
-    acceptor = spawn(fn -> accept(socket) end)
+    caller = self()
+    acceptor = spawn(fn -> serve(socket, Process.monitor(caller)) end)
     :ok = :gen_tcp.controlling_process(socket, acceptor)
-
-    stop = fn ->
-      Process.exit(acceptor, :kill)
-      :gen_tcp.close(socket)
-    end
-
-    {"http://localhost:#{port}/open-payments/callback", stop}
+    {"http://localhost:#{port}/open-payments/callback", fn -> send(acceptor, :stop) end}
   end
 
   @doc """
@@ -49,7 +47,7 @@ defmodule OpenPayments.Test.Live.Consent do
     try do
       WebDriver.navigate!(driver, redirect)
       deadline = System.monotonic_time(:millisecond) + @timeout
-      loop(driver, finish_uri, {login, password}, deadline, %{login: false, accept: false})
+      loop(driver, finish_uri, {login, password}, deadline, %{login: nil, accept: nil})
     rescue
       error ->
         debug_screenshot(driver)
@@ -86,7 +84,7 @@ defmodule OpenPayments.Test.Live.Consent do
         if System.monotonic_time(:millisecond) > deadline do
           flunk(
             "Timed out waiting for the consent callback " <>
-              "(login submitted: #{state.login}, accept clicked: #{state.accept})"
+              "(login submitted: #{not is_nil(state.login)}, accept clicked: #{not is_nil(state.accept)})"
           )
         end
 
@@ -96,33 +94,45 @@ defmodule OpenPayments.Test.Live.Consent do
     end
   end
 
-  defp maybe_login(%{login: true} = state, _driver, _credentials), do: state
-
   defp maybe_login(state, driver, {login, password}) do
-    with email when is_binary(email) <- WebDriver.find_ready(driver, @email),
+    with true <- due?(state.login),
+         email when is_binary(email) <- WebDriver.find_ready(driver, @email),
          secret when is_binary(secret) <- WebDriver.find_ready(driver, @password),
-         submit when is_binary(submit) <- WebDriver.find_ready(driver, @login) do
-      WebDriver.type!(driver, email, login)
-      WebDriver.type!(driver, secret, password)
-      WebDriver.click!(driver, submit)
-      %{state | login: true}
+         submit when is_binary(submit) <- WebDriver.find_ready(driver, @login),
+         :ok <-
+           attempt(fn ->
+             WebDriver.type!(driver, email, login)
+             WebDriver.type!(driver, secret, password)
+             WebDriver.click!(driver, submit)
+           end) do
+      %{state | login: now()}
     else
       _ -> state
     end
   end
 
-  defp maybe_accept(%{accept: true} = state, _driver), do: state
-
   defp maybe_accept(state, driver) do
-    case WebDriver.find_ready(driver, @accept) do
-      nil ->
-        state
-
-      button ->
-        WebDriver.click!(driver, button)
-        %{state | accept: true}
+    with true <- due?(state.accept),
+         button when is_binary(button) <- WebDriver.find_ready(driver, @accept),
+         :ok <- attempt(fn -> WebDriver.click!(driver, button) end) do
+      %{state | accept: now()}
+    else
+      _ -> state
     end
   end
+
+  defp due?(nil), do: true
+  defp due?(attempted_at), do: now() - attempted_at >= @retry_after
+
+  # Stale or intercepted elements are retried on the next poll.
+  defp attempt(action) do
+    action.()
+    :ok
+  rescue
+    RuntimeError -> :error
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   # Only on request, because the page can show account details.
   defp debug_screenshot(driver) do
@@ -133,23 +143,37 @@ defmodule OpenPayments.Test.Live.Consent do
     end
   end
 
-  defp accept(socket) do
-    case :gen_tcp.accept(socket) do
-      {:ok, connection} ->
-        _ = :gen_tcp.recv(connection, 0, 5_000)
-        body = "Open Payments consent received. You can close this window."
+  # Serves until stopped or until the test process exits.
+  defp serve(socket, ref) do
+    receive do
+      :stop -> :gen_tcp.close(socket)
+      {:DOWN, ^ref, :process, _pid, _reason} -> :gen_tcp.close(socket)
+    after
+      0 ->
+        case :gen_tcp.accept(socket, 200) do
+          {:ok, connection} ->
+            respond(connection)
+            serve(socket, ref)
 
-        :gen_tcp.send(
-          connection,
-          "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: #{byte_size(body)}\r\n" <>
-            "connection: close\r\n\r\n" <> body
-        )
+          {:error, :timeout} ->
+            serve(socket, ref)
 
-        :gen_tcp.close(connection)
-        accept(socket)
-
-      {:error, _reason} ->
-        :ok
+          {:error, _reason} ->
+            :ok
+        end
     end
+  end
+
+  defp respond(connection) do
+    _ = :gen_tcp.recv(connection, 0, 5_000)
+    body = "Open Payments consent received. You can close this window."
+
+    :gen_tcp.send(
+      connection,
+      "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: #{byte_size(body)}\r\n" <>
+        "connection: close\r\n\r\n" <> body
+    )
+
+    :gen_tcp.close(connection)
   end
 end

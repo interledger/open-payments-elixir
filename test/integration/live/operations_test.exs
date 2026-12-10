@@ -2,6 +2,9 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
   # Exercises all 17 HTTP operations of the bundled specification against a live
   # provider. Each test lists the operation IDs it covers in an `operations` tag;
   # `OpenPayments.LiveCoverageTest` fails offline if an operation has no test.
+  #
+  # Every assertion carries a message: ExUnit prints compared values otherwise,
+  # and these include wallet and resource URLs.
   use ExUnit.Case, async: false
 
   alias OpenPayments.{
@@ -17,7 +20,7 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
 
   @moduletag :live
   @moduletag timeout: 300_000
-  @moduletag skip: Live.skip_reason([:signing, :consent])
+  @moduletag skip: Live.skip_reason([:signing, :wallets, :consent])
 
   setup_all do
     config = Live.config!()
@@ -34,8 +37,10 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
   test "discovers wallets and the client's registered key", %{config: config} do
     {:ok, public} = Client.new_public()
     client_wallet = Live.ok!(WalletAddress.get(public, config.client_wallet), "client wallet")
-    assert client_wallet.auth_server =~ ~r/^https:/
-    assert client_wallet.resource_server =~ ~r/^https:/
+
+    assert String.starts_with?(client_wallet.auth_server, "https://") and
+             String.starts_with?(client_wallet.resource_server, "https://"),
+           "Expected HTTPS auth and resource servers"
 
     keys = Live.ok!(WalletAddress.get_keys(public, config.client_wallet), "wallet keys")
 
@@ -51,9 +56,10 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
     receiver: receiver
   } do
     client = config.client
+    amount = Live.amount(receiver, 100)
 
     grant =
-      Live.grant!(config, receiver, [
+      Live.grant!(config, :receiver, receiver, [
         %{
           "type" => "incoming-payment",
           "actions" => ["create", "read", "list", "complete"],
@@ -68,27 +74,25 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       client
       |> IncomingPayment.create(
         receiver.resource_server,
-        %{
-          "walletAddress" => receiver.id,
-          "incomingAmount" => Live.amount(receiver, 100),
-          "metadata" => metadata
-        },
+        %{"walletAddress" => receiver.id, "incomingAmount" => amount, "metadata" => metadata},
         access_token: token
       )
       |> Live.ok!("incoming create")
 
-    assert incoming.completed == false
-    assert incoming.metadata == metadata
+    assert incoming.completed == false and incoming.metadata == metadata,
+           "Expected an open incoming payment with the sent metadata"
 
     read =
       Live.ok!(IncomingPayment.get(client, incoming.id, access_token: token), "incoming read")
 
-    assert read.id == incoming.id
-    assert Live.same_amount?(read.incoming_amount, Live.amount(receiver, 100))
+    assert read.id == incoming.id and Live.same_amount?(read.incoming_amount, amount),
+           "Signed read returned a different incoming payment"
 
     {:ok, public} = Client.new_public()
     unsigned = Live.ok!(IncomingPayment.get_public(public, incoming.id), "public incoming read")
-    assert unsigned.auth_server =~ ~r/^https:/
+
+    assert String.starts_with?(unsigned.auth_server, "https://"),
+           "Public read lacks the auth server"
 
     page =
       client
@@ -98,27 +102,33 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       )
       |> Live.ok!("incoming list")
 
-    assert Enum.any?(page.result, &(&1.id == incoming.id))
+    assert Enum.any?(page.result, &(&1.id == incoming.id)),
+           "The new incoming payment is not on the first list page"
 
     rotated = Live.ok!(Token.rotate(client, token), "token rotate").access_token
-    assert rotated.value != token.value
+    Live.track(config, :receiver, rotated, grant.continue)
+    assert rotated.value != token.value, "Rotation returned the same token value"
 
-    assert {:error, %{kind: :http, status: status}} =
+    assert match?(
+             {:error, %{kind: :http, status: status}} when status in [401, 403],
              IncomingPayment.get(client, incoming.id, access_token: token)
-
-    assert status in [401, 403], "The provider accepted a rotated-out token"
+           ),
+           "The provider accepted a rotated-out token"
 
     completed =
       client
       |> IncomingPayment.complete(incoming.id, access_token: rotated)
       |> Live.ok!("incoming complete")
 
-    assert completed.completed == true
+    assert completed.completed == true, "Completion did not mark the payment completed"
 
-    Live.retire!(config, rotated, grant.continue)
+    Live.retire!(config, :receiver, rotated, grant.continue)
 
-    assert {:error, %{kind: :http}} =
+    assert match?(
+             {:error, %{kind: :http}},
              IncomingPayment.get(client, incoming.id, access_token: rotated)
+           ),
+           "The provider accepted a revoked token"
   end
 
   @tag scenario: "operations-outgoing"
@@ -134,10 +144,10 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
     metadata = Live.metadata("operations-outgoing")
 
     receiver_grant =
-      Live.grant!(config, receiver, [
+      Live.grant!(config, :receiver, receiver, [
         %{
           "type" => "incoming-payment",
-          "actions" => ["create", "read", "complete"],
+          "actions" => ["create", "read"],
           "identifier" => receiver.id
         }
       ])
@@ -158,7 +168,7 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       |> Live.ok!("incoming create")
 
     sender_grant =
-      Live.interactive_grant!(config, sender, [
+      Live.interactive_grant!(config, :sender, sender, [
         %{"type" => "quote", "actions" => ["create", "read"]},
         %{
           "type" => "outgoing-payment",
@@ -179,10 +189,11 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       )
       |> Live.ok!("quote create")
 
-    assert Live.same_amount?(quote.receive_amount, receive_amount)
+    assert Live.same_amount?(quote.receive_amount, receive_amount),
+           "The quote does not receive the incoming amount"
 
-    assert Live.ok!(Quote.get(client, quote.id, access_token: sender_token), "quote read").id ==
-             quote.id
+    read_quote = Live.ok!(Quote.get(client, quote.id, access_token: sender_token), "quote read")
+    assert read_quote.id == quote.id, "Quote read returned a different quote"
 
     outgoing =
       client
@@ -193,7 +204,8 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       )
       |> Live.ok!("outgoing create")
 
-    assert outgoing.debit_amount == quote.debit_amount
+    assert outgoing.debit_amount == quote.debit_amount,
+           "The outgoing payment does not debit the quoted amount"
 
     {sent, received} =
       Live.await_delivery!(
@@ -205,8 +217,11 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
         receive_amount
       )
 
-    assert sent.metadata == metadata
-    assert received.metadata == metadata
+    assert sent.metadata == metadata and received.metadata == metadata,
+           "Payment metadata changed in transit"
+
+    # The provider completes an incoming payment once its incoming amount arrives.
+    assert received.completed == true, "The paid incoming payment is not completed"
 
     page =
       client
@@ -216,7 +231,8 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       )
       |> Live.ok!("outgoing list")
 
-    assert Enum.any?(page.result, &(&1.id == outgoing.id))
+    assert Enum.any?(page.result, &(&1.id == outgoing.id)),
+           "The new outgoing payment is not on the first list page"
 
     spent =
       client
@@ -225,16 +241,10 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
       )
       |> Live.ok!("grant spent amounts")
 
-    assert spent.spent_debit_amount == outgoing.debit_amount
+    assert spent.spent_debit_amount == outgoing.debit_amount,
+           "Grant spent amount differs from the payment's debit"
 
-    completed =
-      client
-      |> IncomingPayment.complete(incoming.id, access_token: receiver_token)
-      |> Live.ok!("incoming complete")
-
-    assert completed.completed == true
-
-    Live.retire!(config, sender_token, sender_grant.continue)
-    Live.retire!(config, receiver_token, receiver_grant.continue)
+    Live.retire!(config, :sender, sender_token, sender_grant.continue)
+    Live.retire!(config, :receiver, receiver_token, receiver_grant.continue)
   end
 end

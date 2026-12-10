@@ -25,7 +25,20 @@ defmodule OpenPayments.LiveConfigTest do
   end
 
   test "complete settings run every group", %{env: env} do
+    assert is_nil(Live.skip_reason([:signing, :wallets, :consent, :currencies], getter(env)))
+  end
+
+  test "scenarios need no receiver wallet, and an explicit client wallet replaces the sender", %{
+    env: env
+  } do
+    env = Map.drop(env, ["OP_RECEIVER_WALLET", "OP_SENDER_WALLET"])
+    reason = Live.skip_reason([:signing, :consent, :currencies], getter(env))
+    assert reason =~ "OP_CLIENT_WALLET or OP_SENDER_WALLET"
+    refute reason =~ "OP_RECEIVER_WALLET"
+
+    env = Map.put(env, "OP_CLIENT_WALLET", "https://wallet.example.com/client")
     assert is_nil(Live.skip_reason([:signing, :consent, :currencies], getter(env)))
+    assert Live.skip_reason([:wallets], getter(env)) =~ "OP_RECEIVER_WALLET"
   end
 
   test "missing or blank settings skip with variable names only", %{env: env} do
@@ -45,7 +58,7 @@ defmodule OpenPayments.LiveConfigTest do
   end
 
   test "an empty environment skips every group" do
-    for groups <- [[:signing], [:consent], [:currencies]] do
+    for groups <- [[:signing], [:wallets], [:consent], [:currencies]] do
       assert is_binary(Live.skip_reason(groups, getter(%{})))
     end
   end

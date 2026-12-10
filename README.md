@@ -2477,8 +2477,10 @@ moves Test Wallet play money between your own test wallets.
 Every test carries a `scenario` tag. An offline check
 (`test/open_payments/live_coverage_test.exs`) fails if a specification operation
 has no live test. Each flow verifies the interaction callback hash before
-continuing, waits for settlement, checks amounts and metadata, completes the
-incoming payment, then revokes its tokens and cancels its grants.
+continuing, waits for settlement, and checks amounts, metadata and that the paid
+incoming payment is completed (the stream completes its open payment explicitly).
+It then revokes its tokens and cancels its grants; a failing test still does so
+in its exit callback.
 
 ### Setup
 
@@ -2514,7 +2516,8 @@ Tests whose variables are unset are reported as skipped, with the missing names.
 `OP_BROWSER_HEADFUL=1` shows the browser, `OP_CHROME_BINARY` selects Chrome, and
 `OP_LIVE_DEBUG_DIR` saves a screenshot when consent fails (it can show account
 details, so keep it local). Failure messages name the step, error kind, HTTP
-status and operation, never tokens, keys, URLs or provider payloads.
+status and operation, never tokens, keys, URLs or provider payloads; every
+assertion has its own message so ExUnit does not print compared values.
 
 Consent runs a loopback listener as the grant's finish URI, opens the provider's
 redirect in Chrome, logs in, clicks accept and reads the callback. The selectors
@@ -2524,8 +2527,8 @@ match the Test Wallet UI used by the Go and Python SDK suites
 
 The CI workflow's `live` job runs `mix test --only live` on pushes to `main`,
 nightly and on manual dispatch, after the offline checks. It reads the variables
-above from repository secrets of the same names and is skipped when they are not
-set, so pull requests from forks never run it. Each run pays real Test Wallet
+above from repository secrets of the same names, exposes them only to the test
+step, and is skipped when they are not set. It never runs on pull requests. Each run pays real Test Wallet
 balances, including provider fees and exchange spreads, so top up the wallets
 from time to time.
 
