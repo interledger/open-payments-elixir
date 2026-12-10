@@ -13,7 +13,7 @@ defmodule OpenPayments.Test.Interoperability do
 
   def public_config(get_env \\ &System.get_env/1) do
     %__MODULE__{
-      client: result!(Client.new_public()),
+      client: result!(Client.new_public(url_options(get_env))),
       wallet_address: required!(get_env, "WALLET_ADDRESS")
     }
   end
@@ -31,7 +31,13 @@ defmodule OpenPayments.Test.Interoperability do
       result!(Key.from_file(required!(get_env, "PRIVATE_KEY_FILE"), required!(get_env, "KEY_ID")))
 
     token = read_token!(required!(get_env, "ACCESS_TOKEN_FILE"))
-    client = result!(Client.new_authenticated(wallet_address: config.wallet_address, key: key))
+
+    client =
+      result!(
+        Client.new_authenticated(
+          [wallet_address: config.wallet_address, key: key] ++ url_options(get_env)
+        )
+      )
 
     %{
       config
@@ -41,6 +47,15 @@ defmodule OpenPayments.Test.Interoperability do
         access_token: token,
         public_key: Key.public_jwk(key)
     }
+  end
+
+  # Non-conforming opt-in for development servers off port 443; see Client.new_public/1.
+  defp url_options(get_env) do
+    case get_env.(@prefix <> "ALLOW_WALLET_ADDRESS_PORT") do
+      value when value in [nil, "", "false"] -> []
+      "true" -> [allow_wallet_address_port: true]
+      _other -> flunk(@prefix <> "ALLOW_WALLET_ADDRESS_PORT must be true, false or unset")
+    end
   end
 
   def registered?(config, keys) do

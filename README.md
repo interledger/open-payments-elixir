@@ -108,6 +108,7 @@ empty port normalizes away (`https://host:443/alice` becomes `https://host/alice
 Payment pointers never accept a port ([syntax](https://paymentpointers.org/syntax/)),
 so pass the full HTTPS URL. Resource URLs, such as grant and payment endpoints,
 accept HTTPS ports without this option.
+
 Automatic payment-pointer resolution is an Elixir convenience. Redirects are not
 followed. Grant/token management, incoming-payment operations, quote operations
 and outgoing-payment create/read/list and grant-spent operations are available.
@@ -230,8 +231,9 @@ key. No key source is guessed from a string.
 The constructor accepts the same HTTP options as `new_public/1`. Wallet identities
 use the same URL/payment-pointer rules as discovery, including the
 `allow_http` and `allow_wallet_address_port` opt-ins, and are normalized once.
-Grant requests use that normalized identity as `client` unless the request sets
-one, so a development wallet on an HTTPS port needs only the client option.
+`Grant.request/3` already fills a map payload's missing `client` with that
+normalized identity, so this also covers a development wallet on an HTTPS port.
+A typed `GrantRequest` always carries its own `client`.
 Construction makes no HTTP requests and does not check wallet/key registration.
 Client inspection omits the identity, key and custom headers. Access tokens remain
 per-call data rather than client state. Public reads stay unsigned, following
@@ -2430,6 +2432,11 @@ Run public discovery against a testnet wallet URL or payment pointer:
 export OPEN_PAYMENTS_INTEGRATION_WALLET_ADDRESS='$wallet.example.com/alice'
 mix test test/integration/discovery_test.exs --include integration
 ```
+
+For a development wallet on an HTTPS port other than 443, also set
+`OPEN_PAYMENTS_INTEGRATION_ALLOW_WALLET_ADDRESS_PORT=true`. Both checks then
+build their clients with `allow_wallet_address_port: true`. Accepted values are
+`true`, `false` or unset; anything else fails the run.
 
 These two checks use real HTTPS requests for wallet information and its JWKS.
 They need no private key or access token. Provider URLs come from configuration

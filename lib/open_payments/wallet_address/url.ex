@@ -20,7 +20,7 @@ defmodule OpenPayments.WalletAddress.URL do
     with true <- Validation.absolute_uri?(url),
          %{} = parts <- :uri_string.parse(url),
          false <- Map.has_key?(parts, :query),
-         true <- not Map.has_key?(parts, :port) or port_allowed?(parts.scheme, client),
+         true <- not Map.has_key?(parts, :port) or port_allowed?(parts, client),
          {:ok, url} <- RequestURL.prepare(url, allow_http) do
       {:ok, url}
     else
@@ -28,13 +28,17 @@ defmodule OpenPayments.WalletAddress.URL do
     end
   end
 
-  defp port_allowed?(scheme, client) do
+  # An empty port (:undefined) means the scheme default; port 0 is not connectable.
+  defp port_allowed?(%{scheme: scheme, port: port}, client)
+       when port == :undefined or port in 1..65_535 do
     case String.downcase(scheme) do
       "http" -> Client.allow_http?(client)
       "https" -> Client.allow_wallet_address_port?(client)
       _other -> false
     end
   end
+
+  defp port_allowed?(_parts, _client), do: false
 
   defp resolve("$" <> _address = pointer), do: PaymentPointer.to_url(pointer)
   defp resolve(address), do: {:ok, address}

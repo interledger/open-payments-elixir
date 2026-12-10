@@ -16,7 +16,14 @@ defmodule OpenPayments.WalletAddress do
   alias OpenPayments.Types.{JWKS, WalletAddress}
   alias OpenPayments.WalletAddress.URL
 
-  @doc "Fetches and validates public wallet information without signing the request."
+  @doc """
+  Fetches and validates public wallet information without signing the request.
+
+  Deviation: with the client's `allow_wallet_address_port: true`, an HTTPS wallet
+  URL may carry an explicit port, which the
+  [Open Payments wallet-address rules](https://openpayments.dev/concepts/wallet-addresses/)
+  forbid. Use it only for development or staging servers off port 443.
+  """
   @spec get(Client.t(), String.t()) :: {:ok, WalletAddress.t()} | {:error, Error.t()}
   def get(client, address),
     do: fetch(client, address, :get_wallet_address, &WalletAddress.from_map/1)
@@ -29,6 +36,9 @@ defmodule OpenPayments.WalletAddress do
   is unsigned, does not follow redirects or cache keys, and validates each public
   key using the shared schema. Key selection and signature verification are
   separate from discovery.
+
+  Deviation: the client's `allow_wallet_address_port: true` also applies here; see
+  `get/2`.
   """
   @spec get_keys(Client.t(), String.t()) :: {:ok, JWKS.t()} | {:error, Error.t()}
   def get_keys(client, address),

@@ -145,6 +145,8 @@ defmodule OpenPayments.WalletAddressTest do
           "https://wallet.example.com:8443/alice#",
           "https://alice@wallet.example.com:8443/alice",
           "https://wallet.example.com:65536/alice",
+          "https://wallet.example.com:0/alice",
+          "https://wallet.example.com:00/alice",
           "http://localhost:3000/alice",
           "http://wallet.example.com/alice",
           "ftp://wallet.example.com:21/alice",
@@ -152,6 +154,13 @@ defmodule OpenPayments.WalletAddressTest do
         ] do
       assert {:error, %Error{kind: :validation, operation: :get_wallet_address}} =
                WalletAddress.get(client, input)
+    end
+
+    {:ok, local} = Client.new_public(adapter: TransportAdapter, allow_http: true)
+
+    for input <- ["http://localhost:0/alice", "http://localhost:00/alice"] do
+      assert {:error, %Error{kind: :validation, operation: :get_wallet_address}} =
+               WalletAddress.get(local, input)
     end
   end
 
