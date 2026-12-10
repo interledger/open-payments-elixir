@@ -1,26 +1,38 @@
 defmodule OpenPayments.WalletAddress.URL do
   @moduledoc false
 
-  alias OpenPayments.{Error, PaymentPointer}
+  alias OpenPayments.{Client, Error, PaymentPointer}
   alias OpenPayments.Request.URL, as: RequestURL
   alias OpenPayments.Types.Validation
 
-  @spec prepare(String.t(), boolean()) :: {:ok, String.t()} | {:error, Error.t()}
-  def prepare(address, allow_http) do
-    with {:ok, url} <- resolve(address), do: validate_url(url, allow_http)
+  # Open Payments wallet addresses have no port
+  # (https://openpayments.dev/concepts/wallet-addresses/). HTTP development URLs
+  # (allow_http) and HTTPS URLs with allow_wallet_address_port are the opt-in
+  # exceptions; RequestURL.prepare/2 still checks the scheme and port range.
+  @spec prepare(String.t(), Client.t()) :: {:ok, String.t()} | {:error, Error.t()}
+  def prepare(address, client) do
+    with {:ok, url} <- resolve(address), do: validate_url(url, client)
   end
 
-  defp validate_url(url, allow_http) do
+  defp validate_url(url, client) do
+    allow_http = Client.allow_http?(client)
+
     with true <- Validation.absolute_uri?(url),
          %{} = parts <- :uri_string.parse(url),
          false <- Map.has_key?(parts, :query),
-         true <-
-           not Map.has_key?(parts, :port) or
-             (String.downcase(parts.scheme) == "http" and allow_http),
+         true <- not Map.has_key?(parts, :port) or port_allowed?(parts.scheme, client),
          {:ok, url} <- RequestURL.prepare(url, allow_http) do
       {:ok, url}
     else
       _other -> invalid()
+    end
+  end
+
+  defp port_allowed?(scheme, client) do
+    case String.downcase(scheme) do
+      "http" -> Client.allow_http?(client)
+      "https" -> Client.allow_wallet_address_port?(client)
+      _other -> false
     end
   end
 
@@ -37,7 +49,7 @@ defmodule OpenPayments.WalletAddress.URL do
            %{
              field: :wallet_address,
              message:
-               "must be a wallet URL without user-info, port, query or fragment; HTTP development URLs may use a port"
+               "must be a wallet URL without user-info, port, query or fragment; ports require allow_http (HTTP) or allow_wallet_address_port (HTTPS)"
            }
          ]
        }}

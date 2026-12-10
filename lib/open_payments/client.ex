@@ -30,14 +30,23 @@ defmodule OpenPayments.Client do
   alias OpenPayments.Types.AccessToken
   alias OpenPayments.WalletAddress.URL
 
-  @derive {Inspect, only: [:allow_http]}
-  @enforce_keys [:allow_http, :headers, :transport_options]
-  defstruct [:allow_http, :headers, :transport_options, :wallet_address, :key]
+  @derive {Inspect, only: [:allow_http, :allow_wallet_address_port]}
+  @enforce_keys [:allow_http, :allow_wallet_address_port, :headers, :transport_options]
+  defstruct [
+    :allow_http,
+    :allow_wallet_address_port,
+    :headers,
+    :transport_options,
+    :wallet_address,
+    :key
+  ]
 
   @authenticated_options ~w(wallet_address key key_id private_key)a
+  @url_policy_options ~w(allow_http allow_wallet_address_port)a
 
   @opaque t :: %__MODULE__{
             allow_http: boolean(),
+            allow_wallet_address_port: boolean(),
             headers: map(),
             transport_options: keyword(),
             wallet_address: String.t() | nil,
@@ -52,6 +61,15 @@ defmodule OpenPayments.Client do
   and a Req `adapter` module for tests. Transport defaults are 5 seconds for connect
   and pool waits, and 15 seconds for receive and complete-response waits.
 
+  `allow_wallet_address_port` (default false) accepts an explicit port in HTTPS
+  wallet-address URLs, such as `https://wallet.localhost:8443/alice`, for discovery
+  and for the authenticated client's `wallet_address`. Such URLs are not valid wallet
+  addresses under the [Open Payments wallet-address rules](https://openpayments.dev/concepts/wallet-addresses/);
+  use this only for development or staging servers that are not on port 443. HTTP
+  development URLs may already use a port with `allow_http`. Payment pointers never
+  accept a port. Resource URLs, such as grant or payment endpoints, accept HTTPS
+  ports regardless of this option.
+
   Accept and Accept-Encoding are managed by the client: public API responses are
   requested as JSON with identity encoding. Signing/transport headers cannot be
   supplied through custom headers. No redirects or automatic retries are enabled.
@@ -59,13 +77,16 @@ defmodule OpenPayments.Client do
   @spec new_public(keyword()) :: {:ok, t()} | {:error, Error.t()}
   def new_public(opts \\ []) do
     with :ok <- valid_options(opts),
-         :ok <- valid_http_option(Keyword.get(opts, :allow_http, false)),
+         :ok <- valid_boolean_option(opts, :allow_http),
+         :ok <- valid_boolean_option(opts, :allow_wallet_address_port),
          {:ok, headers} <- Headers.normalize(Keyword.get(opts, :headers, %{})),
          :ok <- valid_headers(headers),
-         {:ok, transport} <- Transport.configure(Keyword.drop(opts, [:allow_http, :headers])) do
+         {:ok, transport} <-
+           Transport.configure(Keyword.drop(opts, @url_policy_options ++ [:headers])) do
       {:ok,
        %__MODULE__{
          allow_http: Keyword.get(opts, :allow_http, false),
+         allow_wallet_address_port: Keyword.get(opts, :allow_wallet_address_port, false),
          headers:
            Map.merge(headers, %{"accept" => "application/json", "accept-encoding" => "identity"}),
          transport_options: transport
@@ -84,7 +105,9 @@ defmodule OpenPayments.Client do
   `{:jwk, map}`, or `{:seed, bytes}`. These two key configurations are mutually
   exclusive. Sources are not guessed and invalid keys are never replaced.
 
-  Wallet identity follows discovery's URL/payment-pointer rules. Construction
+  Wallet identity follows discovery's URL/payment-pointer rules, including the
+  `allow_http` and `allow_wallet_address_port` opt-ins. The normalized identity is
+  the default `client` of grant requests. Construction
   makes no network requests and does not verify registration of the public key.
   Public operations remain unsigned. Tokens belong to individual operations and
   are not stored on the client. Grants use `OpenPayments.Grant.request/3` and
@@ -104,7 +127,7 @@ defmodule OpenPayments.Client do
   def new_authenticated(opts) do
     with :ok <- valid_options(opts),
          {:ok, client} <- new_public(Keyword.drop(opts, @authenticated_options)),
-         {:ok, wallet} <- URL.prepare(Keyword.get(opts, :wallet_address), client.allow_http),
+         {:ok, wallet} <- URL.prepare(Keyword.get(opts, :wallet_address), client),
          {:ok, key} <- load_key(opts) do
       {:ok, %{client | wallet_address: wallet, key: key}}
     else
@@ -123,6 +146,14 @@ defmodule OpenPayments.Client do
   @doc "Reports whether HTTP was explicitly enabled for local development."
   @spec allow_http?(t()) :: boolean()
   def allow_http?(%__MODULE__{allow_http: allow_http}), do: allow_http
+
+  @doc """
+  Reports whether explicit ports were enabled for HTTPS wallet-address URLs.
+
+  This is a non-conforming development/staging opt-in; see `new_public/1`.
+  """
+  @spec allow_wallet_address_port?(t()) :: boolean()
+  def allow_wallet_address_port?(%__MODULE__{allow_wallet_address_port: allowed}), do: allowed
 
   @doc false
   @spec validate(term()) :: {:ok, t()} | {:error, Error.t()}
@@ -252,8 +283,11 @@ defmodule OpenPayments.Client do
 
   defp valid_options(_opts), do: invalid(:options, "must be a keyword list")
 
-  defp valid_http_option(value) when is_boolean(value), do: :ok
-  defp valid_http_option(_value), do: invalid(:allow_http, "must be a boolean")
+  defp valid_boolean_option(opts, field) do
+    if is_boolean(Keyword.get(opts, field, false)),
+      do: :ok,
+      else: invalid(field, "must be a boolean")
+  end
 
   defp valid_headers(headers) do
     if Map.has_key?(headers, "accept") or Map.has_key?(headers, "accept-encoding"),

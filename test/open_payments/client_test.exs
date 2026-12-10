@@ -9,6 +9,19 @@ defmodule OpenPayments.ClientTest do
     refute Client.allow_http?(client)
     assert {:ok, local} = Client.new_public(allow_http: true)
     assert Client.allow_http?(local)
+    refute Client.allow_wallet_address_port?(local)
+  end
+
+  test "enables explicit HTTPS wallet-address ports only on request" do
+    refute Client.allow_wallet_address_port?(elem(Client.new_public(), 1))
+
+    assert {:ok, client} = Client.new_public(allow_wallet_address_port: true)
+    assert Client.allow_wallet_address_port?(client)
+    refute Client.allow_http?(client)
+    assert inspect(client) =~ "allow_wallet_address_port: true"
+
+    assert {:ok, client} = Client.new_public(allow_wallet_address_port: false)
+    refute Client.allow_wallet_address_port?(client)
   end
 
   test "validates options, timeouts and adapters during construction" do
@@ -17,6 +30,7 @@ defmodule OpenPayments.ClientTest do
           %{},
           [:bad],
           [allow_http: true, allow_http: false],
+          [allow_wallet_address_port: true, allow_wallet_address_port: true],
           [unknown: true],
           [private_key: "private-key-must-not-leak"]
         ] do
@@ -26,6 +40,8 @@ defmodule OpenPayments.ClientTest do
 
     for {opts, field} <- [
           {[allow_http: "true"], :allow_http},
+          {[allow_wallet_address_port: "true"], :allow_wallet_address_port},
+          {[allow_wallet_address_port: nil], :allow_wallet_address_port},
           {[receive_timeout: 0], :receive_timeout},
           {[adapter: "bad"], :adapter},
           {[headers: %{"Authorization" => "secret"}], :headers},

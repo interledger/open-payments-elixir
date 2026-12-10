@@ -5,7 +5,9 @@ defmodule OpenPayments.WalletAddress do
   Discovery uses an unsigned GET and validates the returned wallet information.
   Production identifiers use HTTPS without user-info, explicit port, query, or
   fragment. With HTTP explicitly enabled on the client, HTTP URLs and local ports
-  are accepted for development. Paths and returned server URLs are not inferred
+  are accepted for development. With `allow_wallet_address_port` enabled, HTTPS
+  URLs may carry an explicit port for development or staging servers; this is not
+  a conforming wallet address. Payment pointers never accept a port. Paths and returned server URLs are not inferred
   from a provider's layout. Redirects are returned as HTTP errors.
   """
 
@@ -34,7 +36,7 @@ defmodule OpenPayments.WalletAddress do
 
   defp fetch(client, address, operation, decoder) do
     with {:ok, client} <- Client.validate(client),
-         {:ok, url} <- URL.prepare(address, Client.allow_http?(client)),
+         {:ok, url} <- URL.prepare(address, client),
          {:ok, response} <- Client.request(client, :get, resource_url(url, operation)),
          {:ok, data} <- JSON.decode(response, [200], operation),
          {:ok, resource} <- decode(data, response.status, decoder) do

@@ -80,7 +80,11 @@ defmodule OpenPayments.AuthenticatedClientTest do
           {"$wallet.example.com/alice%20account", "https://wallet.example.com/alice%20account",
            []},
           {"http://localhost:3000/accounts/alice", "http://localhost:3000/accounts/alice",
-           [allow_http: true]}
+           [allow_http: true]},
+          {"https://d6.localhost:28006/pay/dsusd", "https://d6.localhost:28006/pay/dsusd",
+           [allow_wallet_address_port: true]},
+          {"https://Wallet.Example.COM:443/alice", "https://wallet.example.com/alice",
+           [allow_wallet_address_port: true]}
         ] do
       assert {:ok, client} = Client.new_authenticated([wallet_address: input, key: key] ++ opts)
       assert Client.wallet_address(client) == expected
@@ -92,6 +96,7 @@ defmodule OpenPayments.AuthenticatedClientTest do
           "wallet.example.com/alice",
           "http://localhost:3000/alice",
           "https://wallet.example.com:443/alice",
+          "https://wallet.example.com:8443/alice",
           "https://user@wallet.example.com/alice",
           "https://wallet.example.com/alice?x=1",
           "https://wallet.example.com/alice#fragment",
@@ -100,6 +105,29 @@ defmodule OpenPayments.AuthenticatedClientTest do
       assert {:error, %Error{kind: :configuration}} =
                Client.new_authenticated(wallet_address: wallet, key: key)
     end
+
+    for wallet <- [
+          "https://wallet.example.com:8443/alice?x=1",
+          "https://user@wallet.example.com:8443/alice",
+          "http://localhost:3000/alice",
+          "$wallet.example.com:8443/alice"
+        ] do
+      assert {:error, %Error{kind: :configuration}} =
+               Client.new_authenticated(
+                 wallet_address: wallet,
+                 key: key,
+                 allow_wallet_address_port: true
+               )
+    end
+
+    assert {:error, %Error{kind: :configuration, validation_errors: [error]}} =
+             Client.new_authenticated(
+               wallet_address: @wallet,
+               key: key,
+               allow_wallet_address_port: :yes
+             )
+
+    assert error.field == :allow_wallet_address_port
   end
 
   test "rejects missing, conflicting, malformed and unsupported key configurations safely" do
