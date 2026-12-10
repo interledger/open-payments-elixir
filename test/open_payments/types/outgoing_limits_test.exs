@@ -158,6 +158,33 @@ defmodule OpenPayments.Types.OutgoingLimitsTest do
              })
   end
 
+  test "reports every invalid field from from_map in the same order as validate" do
+    wire = %{
+      "receiver" => "not-an-incoming-payment",
+      "interval" => 12,
+      "debitAmount" => %{@amount | "value" => "-1"},
+      "receiveAmount" => %{@amount | "value" => "private-invalid-amount"}
+    }
+
+    expected = [:receiver, :interval, "debit_amount.value", "receive_amount.value"]
+
+    assert {:error, %Error{validation_errors: errors} = error} = OutgoingLimits.from_map(wire)
+    assert Enum.map(errors, & &1.field) == expected
+    refute inspect(Map.from_struct(error)) =~ "private-invalid-amount"
+
+    {:ok, amount} = Amount.from_map(@amount)
+
+    struct = %OutgoingLimits{
+      receiver: wire["receiver"],
+      interval: wire["interval"],
+      debit_amount: %{amount | value: "-1"},
+      receive_amount: %{amount | value: "private-invalid-amount"}
+    }
+
+    assert {:error, %Error{validation_errors: struct_errors}} = OutgoingLimits.validate(struct)
+    assert struct_errors == errors
+  end
+
   test "accepts the receiver examples, tenant paths, opaque identifiers and development URLs unchanged" do
     {:ok, schema} = Specification.fetch_schema(:auth, "receiver")
 

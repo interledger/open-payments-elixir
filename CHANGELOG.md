@@ -18,12 +18,17 @@
 ### Changed
 
 - Outgoing-payment grant limits (`Types.OutgoingLimits`) accept `debitAmount`
-  and `receiveAmount` together, as the spec's `limits-outgoing` `anyOf` allows.
-  `Grant.request/3` sends such limits and the auth server decides (Rafiki
-  rejects them; Dassie applies the debit limit). Grant and token-rotation
-  responses that grant both no longer fail to decode. This differs from Node SDK
-  7.4.0, which refuses both in grant requests. Quote and outgoing-payment
-  creation still take exactly one amount.
+  and `receiveAmount` together, as the
+  [1.5.1 `limits-outgoing` `anyOf`][limits-spec-1.5.1] allows. `Grant.request/3`
+  sends such limits and the auth server decides. At the revisions checked,
+  [Rafiki][limits-rafiki] rejects them with HTTP 400 and [Dassie][limits-dassie]
+  applies the debit limit. Grant, grant-continuation and token-rotation responses
+  that grant both no longer fail to decode. This differs from Node SDK 7.4.0,
+  which refuses both in grant requests. Quote and outgoing-payment creation still
+  take exactly one amount.
+- `OutgoingLimits.from_map/1` reports every invalid field (receiver, interval,
+  extensions, then each amount), matching `validate/1`, instead of stopping at
+  the first invalid amount.
 - Bundle the Open Payments 1.5.1 specifications
   ([`e09424b`](https://github.com/interledger/open-payments-specifications/tree/v1.5.1)).
   Only examples and wording changed from 1.5.0: example domains, "financial
@@ -47,6 +52,10 @@
 - `verify_hash/2` reports an invalid `encoding` as "must be auto, base64 or
   base64url"; `hash/1` keeps "must be base64 or base64url". Add the
   `Interaction.verify_options/0` and `Interaction.context_option/0` types.
+
+[limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
+[limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
+[limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 
 ## 1.0.0
 

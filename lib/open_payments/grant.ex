@@ -45,8 +45,8 @@ defmodule OpenPayments.Grant do
 
   Deviation: outgoing-payment `limits` may carry both `debitAmount` and
   `receiveAmount`, as the pinned schema's `anyOf` allows; Node SDK 7.4.0 refuses
-  this client-side. The auth server decides: Rafiki answers with an HTTP error,
-  while Dassie applies the debit limit. See `OpenPayments.Types.OutgoingLimits`.
+  this client-side. The auth server decides, and behavior varies between servers;
+  a refusal arrives as an `:http` error. See `OpenPayments.Types.OutgoingLimits`.
 
   Returns a typed initial `GrantResponse` or an error with operation
   `:request_grant`. This call does not open consent URLs, verify callbacks, poll,

@@ -857,13 +857,20 @@ Outgoing-payment limits are described by `OpenPayments.Types.OutgoingLimits`:
 
 An empty object or limits without an amount are allowed. `debit_amount` and
 `receive_amount` become typed `Amount` structs, and either, both or neither may
-be supplied. The schema's `anyOf` branches are open objects, so both amounts
-together are valid. Node SDK 7.4.0 refuses that in grant requests; this SDK
-leaves the decision to the auth server. Rafiki rejects such a grant with an
-HTTP error, while Dassie lets the debit limit cap spending. Grant and
-token-rotation responses that grant both also decode. Quote and
-outgoing-payment creation still take exactly one amount. Amount fields are
-validated whenever present. Optional-field omission becomes nil; explicit JSON null is rejected.
+be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
+`anyOf` of open objects, so both amounts together are valid. Node SDK 7.4.0
+refuses that in grant requests; this SDK leaves the decision to the auth server.
+Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
+a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] lets the
+debit limit cap spending. Grant, grant-continuation and token-rotation responses
+that grant both also decode. Quote and outgoing-payment creation still take
+exactly one amount. Amount fields are validated whenever present, and decoding
+reports every invalid field. Optional-field omission becomes nil; explicit JSON
+null is rejected.
+
+[limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
+[limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
+[limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 
 Receivers follow the schema's absolute-URI format and HTTP(S) incoming-payment
 URL pattern, with tenant paths and opaque identifiers preserved. Intervals follow
