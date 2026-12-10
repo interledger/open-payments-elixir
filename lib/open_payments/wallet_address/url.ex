@@ -53,7 +53,7 @@ defmodule OpenPayments.WalletAddress.URL do
            %{
              field: :wallet_address,
              message:
-               "must be a wallet URL without user-info, port, query or fragment; ports require allow_http (HTTP) or allow_wallet_address_port (HTTPS)"
+               "must be a wallet URL without user-info, query or fragment, and without a port unless allow_http (HTTP) or allow_wallet_address_port (HTTPS) is enabled; ports must be 1 to 65535"
            }
          ]
        }}

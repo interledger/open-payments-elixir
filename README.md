@@ -2436,7 +2436,7 @@ mix test test/integration/discovery_test.exs --include integration
 For a development wallet on an HTTPS port other than 443, also set
 `OPEN_PAYMENTS_INTEGRATION_ALLOW_WALLET_ADDRESS_PORT=true`. Both checks then
 build their clients with `allow_wallet_address_port: true`. Accepted values are
-`true`, `false` or unset; anything else fails the run.
+`true` and `false`; unset or blank means `false`, and anything else fails the run.
 
 These two checks use real HTTPS requests for wallet information and its JWKS.
 They need no private key or access token. Provider URLs come from configuration

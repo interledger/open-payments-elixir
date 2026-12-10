@@ -97,6 +97,7 @@ defmodule OpenPayments.AuthenticatedClientTest do
           "http://localhost:3000/alice",
           "https://wallet.example.com:443/alice",
           "https://wallet.example.com:8443/alice",
+          "https://wallet.example.com:/alice",
           "https://user@wallet.example.com/alice",
           "https://wallet.example.com/alice?x=1",
           "https://wallet.example.com/alice#fragment",

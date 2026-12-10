@@ -7,8 +7,8 @@ defmodule OpenPayments.WalletAddress do
   fragment. With HTTP explicitly enabled on the client, HTTP URLs and local ports
   are accepted for development. With `allow_wallet_address_port` enabled, HTTPS
   URLs may carry an explicit port for development or staging servers; this is not
-  a conforming wallet address. Payment pointers never accept a port. Paths and returned server URLs are not inferred
-  from a provider's layout. Redirects are returned as HTTP errors.
+  a conforming wallet address. Payment pointers never accept a port. Paths and
+  returned server URLs are not inferred from a provider's layout. Redirects are returned as HTTP errors.
   """
 
   alias OpenPayments.{Client, Error}
