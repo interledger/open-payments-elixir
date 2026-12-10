@@ -7,8 +7,21 @@ defmodule OpenPayments.Test.Live do
 
   import ExUnit.Assertions
 
-  alias OpenPayments.{Client, Error, Key}
-  alias OpenPayments.Types.{Amount, JWKS}
+  alias OpenPayments.{
+    Client,
+    Error,
+    Grant,
+    IncomingPayment,
+    Interaction,
+    Key,
+    OutgoingPayment,
+    Token
+  }
+
+  alias OpenPayments.Test.Live.Consent
+  alias OpenPayments.Types.{AccessToken, Amount, Continuation, JWKS}
+
+  @delivery_timeout 60_000
 
   @manifest_path Path.expand("../integration/live/scenarios.json", __DIR__)
   @external_resource @manifest_path
@@ -125,6 +138,129 @@ defmodule OpenPayments.Test.Live do
       },
       extra
     )
+  end
+
+  @doc "Requests a grant that the provider issues without interaction."
+  def grant!(%__MODULE__{client: client}, wallet, access) do
+    grant =
+      ok!(
+        Grant.request(client, wallet.auth_server, %{"access_token" => %{"access" => access}}),
+        "grant request"
+      )
+
+    assert %AccessToken{} = grant.access_token, "Expected a non-interactive grant"
+    grant
+  end
+
+  @doc """
+  Requests an interactive grant, approves it in headless Chrome, verifies the
+  callback hash and continues. Returns the continuation response (token and the
+  latest continuation for cancellation).
+  """
+  def interactive_grant!(%__MODULE__{client: client} = config, wallet, access) do
+    {finish_uri, stop} = Consent.listen()
+
+    try do
+      nonce = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
+      endpoint = wallet.auth_server
+
+      grant =
+        client
+        |> Grant.request(endpoint, %{
+          "access_token" => %{"access" => access},
+          "interact" => %{
+            "start" => ["redirect"],
+            "finish" => %{"method" => "redirect", "uri" => finish_uri, "nonce" => nonce}
+          }
+        })
+        |> ok!("interactive grant request")
+
+      received_at = System.monotonic_time(:millisecond)
+      assert is_nil(grant.access_token) and is_binary(grant.interact.redirect)
+
+      %{"interact_ref" => ref, "hash" => hash} =
+        Consent.approve!(grant.interact.redirect, finish_uri, config.login, config.password)
+
+      hash
+      |> Interaction.verify_hash(
+        client_nonce: nonce,
+        server_nonce: grant.interact.finish,
+        interact_ref: ref,
+        grant_endpoint: endpoint
+      )
+      |> ok!("callback hash verification")
+
+      wait_ms =
+        (grant.continue.wait || 0) * 1_000 - (System.monotonic_time(:millisecond) - received_at)
+
+      if wait_ms > 0, do: Process.sleep(wait_ms)
+
+      continued =
+        ok!(Grant.continue(client, grant.continue, %{"interact_ref" => ref}), "grant continue")
+
+      assert %AccessToken{} = continued.access_token, "Expected a token after consent"
+      continued
+    after
+      stop.()
+    end
+  end
+
+  @doc "Revokes the token and cancels its grant, asserting both succeed."
+  def retire!(%__MODULE__{client: client}, %AccessToken{} = token, %Continuation{} = continuation) do
+    assert :ok = ok!(Token.revoke(client, token), "token revoke")
+    assert :ok = ok!(Grant.cancel(client, continuation), "grant cancel")
+  end
+
+  @doc """
+  Polls the outgoing and incoming payments until the outgoing payment has sent its
+  full debit amount and the incoming payment has received `expected`.
+  """
+  def await_delivery!(
+        %__MODULE__{client: client},
+        outgoing,
+        sender_token,
+        incoming,
+        receiver_token,
+        expected
+      ) do
+    deadline = System.monotonic_time(:millisecond) + @delivery_timeout
+
+    await_delivery(
+      client,
+      {outgoing, sender_token},
+      {incoming, receiver_token},
+      expected,
+      deadline
+    )
+  end
+
+  defp await_delivery(
+         client,
+         {outgoing_id, sender_token} = sent,
+         {incoming_id, receiver_token} = received,
+         expected,
+         deadline
+       ) do
+    outgoing =
+      ok!(OutgoingPayment.get(client, outgoing_id, access_token: sender_token), "outgoing read")
+
+    incoming =
+      ok!(IncomingPayment.get(client, incoming_id, access_token: receiver_token), "incoming read")
+
+    refute outgoing.failed, "The provider reported a failed outgoing payment"
+
+    cond do
+      outgoing.failed == false and outgoing.sent_amount == outgoing.debit_amount and
+          same_amount?(incoming.received_amount, expected) ->
+        {outgoing, incoming}
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("Delivery was not confirmed within #{div(@delivery_timeout, 1_000)} seconds")
+
+      true ->
+        Process.sleep(1_000)
+        await_delivery(client, sent, received, expected, deadline)
+    end
   end
 
   defp key!(get_env) do
