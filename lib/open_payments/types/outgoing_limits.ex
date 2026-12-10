@@ -2,9 +2,16 @@ defmodule OpenPayments.Types.OutgoingLimits do
   @moduledoc """
   Limits under which a grant can authorize outgoing payments.
 
-  Supports no amount, a typed `debit_amount`, or a typed `receive_amount`.
-  Debit and receive amounts are mutually exclusive, matching Node's grant-request
-  validation in addition to the permissive schema branches. Optional `receiver`
+  Supports no amount, a typed `debit_amount`, a typed `receive_amount`, or both.
+
+  Deviation: the pinned `limits-outgoing` schema is an `anyOf` of open objects, so
+  both amounts together are valid. Node SDK 7.4.0 refuses them in grant requests,
+  and some auth servers (Rafiki) reject them while others (Dassie) let the debit
+  limit cap spending. This codec leaves that decision to the auth server, in
+  grant requests and in decoded grant and token-rotation responses. Quote and
+  outgoing-payment creation still take exactly one amount.
+
+  Optional `receiver`
   follows the schema's URI format and HTTP(S) incoming-payment URL pattern.
   Optional `interval` is a string: its ISO 8601 description supplies no pattern
   or format validator, so this codec preserves it without parsing recurrence.
@@ -34,14 +41,10 @@ defmodule OpenPayments.Types.OutgoingLimits do
           extensions: %{optional(String.t()) => term()}
         }
 
-  @doc "Decodes limits with at most one amount, keeping permitted JSON extensions."
+  @doc "Decodes limits with optional debit and/or receive amounts, keeping permitted JSON extensions."
   @spec from_map(map()) :: {:ok, t()} | {:error, Error.t()}
   def from_map(data) when is_map(data) and not is_struct(data) do
-    with :ok <-
-           exclusive(
-             not Map.has_key?(data, "debitAmount") or not Map.has_key?(data, "receiveAmount")
-           ),
-         {:ok, debit} <- decode_amount(data, "debitAmount", :debit_amount),
+    with {:ok, debit} <- decode_amount(data, "debitAmount", :debit_amount),
          {:ok, receive} <- decode_amount(data, "receiveAmount", :receive_amount) do
       limits = %__MODULE__{
         receiver: data["receiver"],
@@ -86,8 +89,6 @@ defmodule OpenPayments.Types.OutgoingLimits do
            "must be an HTTP(S) incoming-payment URI when present"},
           {not interval_present? or Validation.string?(limits.interval), :interval,
            "must be a string when present"},
-          {is_nil(limits.debit_amount) or is_nil(limits.receive_amount), :limits,
-           "debitAmount and receiveAmount are mutually exclusive"},
           {Validation.extensions?(limits.extensions, @wire_fields), :extensions,
            "must be a JSON object with string keys and no reserved limit fields"}
         ],
@@ -107,11 +108,6 @@ defmodule OpenPayments.Types.OutgoingLimits do
       errors -> invalid(errors)
     end
   end
-
-  defp exclusive(true), do: :ok
-
-  defp exclusive(false),
-    do: invalid([issue(:limits, "debitAmount and receiveAmount are mutually exclusive")])
 
   defp decode_amount(data, wire_field, field) do
     case Map.fetch(data, wire_field) do

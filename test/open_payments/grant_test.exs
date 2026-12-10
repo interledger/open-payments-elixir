@@ -123,6 +123,38 @@ defmodule OpenPayments.GrantTest do
     assert GrantResponse.approved?(grant)
   end
 
+  test "sends outgoing-payment limits with both debit and receive amounts unchanged" do
+    client = client(adapter: TransportAdapter)
+
+    limits = %{
+      "debitAmount" => %{"value" => "500", "assetCode" => "USD", "assetScale" => 2},
+      "receiveAmount" => %{"value" => "450", "assetCode" => "EUR", "assetScale" => 2},
+      "interval" => "R12/2019-08-24T14:15:22Z/P1M"
+    }
+
+    payload = %{
+      "access_token" => %{
+        "access" => [
+          %{
+            "type" => "outgoing-payment",
+            "actions" => ["create", "read"],
+            "identifier" => "https://wallet.example.com/alice",
+            "limits" => limits
+          }
+        ]
+      }
+    }
+
+    respond(@approved, fn request ->
+      [access] = Jason.decode!(request.body)["access_token"]["access"]
+      assert access["limits"] == limits
+      assert Req.Request.get_header(request, "signature") != []
+    end)
+
+    assert {:ok, grant} = Grant.request(client, @url, payload)
+    assert GrantResponse.approved?(grant)
+  end
+
   test "preserves explicit wallet string/object identities and display metadata without discovery" do
     client = client(adapter: TransportAdapter)
 

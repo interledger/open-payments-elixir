@@ -126,6 +126,14 @@ defmodule OpenPayments.Types.AccessOutgoingTest do
     assert {:ok, %AccessOutgoing{limits: %OutgoingLimits{}}} =
              AccessOutgoing.from_map(Map.put(@access, "limits", %{}))
 
+    both = Map.put(@access, "limits", %{"debitAmount" => @amount, "receiveAmount" => @amount})
+
+    assert {:ok,
+            %AccessOutgoing{limits: %OutgoingLimits{debit_amount: %{}, receive_amount: %{}}} =
+              access} = AccessOutgoing.from_map(both)
+
+    assert AccessOutgoing.to_map(access) == both
+
     for {wire_field, field} <- [{"limits", :limits}, {"cardAuthorization", :card_authorization}],
         value <- [nil, [], false] do
       assert {:error, %Error{validation_errors: [%{field: ^field}]}} =
@@ -137,7 +145,6 @@ defmodule OpenPayments.Types.AccessOutgoingTest do
     for {fields, field} <- [
           {%{"limits" => %{"debitAmount" => %{@amount | "value" => "private-bad-amount"}}},
            "limits.debit_amount.value"},
-          {%{"limits" => %{"debitAmount" => @amount, "receiveAmount" => @amount}}, :limits},
           {%{"cardAuthorization" => Map.put(@card, "pinBlock", "private-pin")},
            "card_authorization.pwk"},
           {%{"cardAuthorization" => Map.put(@card, "extra", "private-extra")},

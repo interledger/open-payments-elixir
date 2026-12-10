@@ -17,6 +17,13 @@
 
 ### Changed
 
+- Outgoing-payment grant limits (`Types.OutgoingLimits`) accept `debitAmount`
+  and `receiveAmount` together, as the spec's `limits-outgoing` `anyOf` allows.
+  `Grant.request/3` sends such limits and the auth server decides (Rafiki
+  rejects them; Dassie applies the debit limit). Grant and token-rotation
+  responses that grant both no longer fail to decode. This differs from Node SDK
+  7.4.0, which refuses both in grant requests. Quote and outgoing-payment
+  creation still take exactly one amount.
 - Bundle the Open Payments 1.5.1 specifications
   ([`e09424b`](https://github.com/interledger/open-payments-specifications/tree/v1.5.1)).
   Only examples and wording changed from 1.5.0: example domains, "financial

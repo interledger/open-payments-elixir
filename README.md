@@ -856,10 +856,14 @@ Outgoing-payment limits are described by `OpenPayments.Types.OutgoingLimits`:
 ```
 
 An empty object or limits without an amount are allowed. `debit_amount` and
-`receive_amount` become typed `Amount` structs; at most one may be supplied.
-This exclusivity follows Node's grant-request validation in addition to the
-schema's permissive `anyOf` branches. Amount fields are validated whenever
-present. Optional-field omission becomes nil; explicit JSON null is rejected.
+`receive_amount` become typed `Amount` structs, and either, both or neither may
+be supplied. The schema's `anyOf` branches are open objects, so both amounts
+together are valid. Node SDK 7.4.0 refuses that in grant requests; this SDK
+leaves the decision to the auth server. Rafiki rejects such a grant with an
+HTTP error, while Dassie lets the debit limit cap spending. Grant and
+token-rotation responses that grant both also decode. Quote and
+outgoing-payment creation still take exactly one amount. Amount fields are
+validated whenever present. Optional-field omission becomes nil; explicit JSON null is rejected.
 
 Receivers follow the schema's absolute-URI format and HTTP(S) incoming-payment
 URL pattern, with tenant paths and opaque identifiers preserved. Intervals follow
