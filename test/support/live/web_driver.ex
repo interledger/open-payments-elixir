@@ -159,8 +159,8 @@ defmodule OpenPayments.Test.Live.WebDriver do
   defp session(driver, method, path, body \\ nil),
     do: call(driver, method, "/session/#{driver.session}" <> path, body)
 
-  defp call(driver, method, path, body \\ nil) do
-    options = [method: method, url: driver.base <> path, retry: false, receive_timeout: 60_000]
+  defp call(driver, method, path, body \\ nil, timeout \\ 60_000) do
+    options = [method: method, url: driver.base <> path, retry: false, receive_timeout: timeout]
     options = if body, do: Keyword.put(options, :json, body), else: options
 
     case Req.request(options) do
@@ -181,15 +181,17 @@ defmodule OpenPayments.Test.Live.WebDriver do
   # Element IDs are opaque; keep only the command name in diagnostics.
   defp path_label(path), do: path |> String.split("/") |> List.last()
 
+  # Each status request gets only the time left, so a hung driver can't outlast
+  # the deadline.
   defp await_ready!(driver, deadline) do
-    case call(driver, :get, "/status") do
+    remaining = deadline - System.monotonic_time(:millisecond)
+    if remaining <= 0, do: raise("ChromeDriver did not become ready")
+
+    case call(driver, :get, "/status", nil, remaining) do
       {:ok, %{"ready" => true}} ->
         :ok
 
       _ ->
-        if System.monotonic_time(:millisecond) > deadline,
-          do: raise("ChromeDriver did not become ready")
-
         Process.sleep(100)
         await_ready!(driver, deadline)
     end
@@ -227,8 +229,12 @@ defmodule OpenPayments.Test.Live.WebDriver do
       System.find_executable("chromedriver")
     ]
 
-    Enum.find(candidates, &(is_binary(&1) and &1 != "" and File.regular?(&1))) ||
-      raise "ChromeDriver not found: install it, put it on PATH or set OP_CHROMEDRIVER"
+    path =
+      Enum.find(candidates, &(is_binary(&1) and &1 != "" and File.regular?(&1))) ||
+        raise "ChromeDriver not found: install it, put it on PATH or set OP_CHROMEDRIVER"
+
+    # The launcher shell searches PATH for a bare name, so launch the file checked.
+    Path.expand(path)
   end
 
   defp free_port do
