@@ -2559,8 +2559,11 @@ Every test carries a `scenario` tag. An offline check
 has no live test. Each flow verifies the interaction callback hash before
 continuing, waits for settlement, and checks amounts, metadata and that the paid
 incoming payment is completed (the stream completes its open payment explicitly).
-It then revokes its tokens and cancels its grants; a failing test still does so
-in its exit callback.
+It then revokes its tokens and cancels its grants. A failing test makes a
+best-effort attempt in its exit callback, using the latest token and
+continuation it holds. A VM that is killed outright runs no callbacks, so its
+grants stay open at the provider until they expire or are cancelled in the
+Test Wallet.
 
 ### Setup
 
@@ -2583,7 +2586,7 @@ repository root, which Git ignores, and load it with
 | `OP_RECEIVER_WALLET` | Wallet address that receives in the operations tests |
 | `OP_KEY_ID` | Key ID of the developer key |
 | `OP_PRIVATE_KEY` | Base64-encoded PEM, or PEM text, of the private key |
-| `OP_PRIVATE_KEY_FILE` | Alternative to `OP_PRIVATE_KEY`: path to the PEM file |
+| `OP_PRIVATE_KEY_FILE` | Local alternative to `OP_PRIVATE_KEY`: path to the PEM file (not used in CI) |
 | `OP_CLIENT_WALLET` | Optional: wallet the key belongs to; defaults to `OP_SENDER_WALLET` |
 | `OP_SENDER_LOGIN`, `OP_SENDER_PASSWORD` | Test Wallet login of the account owning the paying wallets |
 | `OP_EUR_WALLET`, `OP_GBP_WALLET` | EUR and GBP wallet addresses for the scenarios |
@@ -2615,9 +2618,12 @@ match the Test Wallet UI used by the Go and Python SDK suites
 
 The CI workflow's `live` job runs `mix test --only live` on pushes to `main`,
 nightly and on manual dispatch from `main`, after the offline checks. It reads
-the variables above from repository secrets of the same names and exposes them
-only to the test step. Without all of the required secrets its steps are skipped
-and the job passes with a notice. It never runs on pull requests or on other
+these repository secrets and exposes them only to the test step: `OP_SENDER_WALLET`,
+`OP_RECEIVER_WALLET`, `OP_KEY_ID`, `OP_PRIVATE_KEY`, `OP_SENDER_LOGIN`,
+`OP_SENDER_PASSWORD`, `OP_EUR_WALLET` and `OP_GBP_WALLET`, plus optional
+`OP_CLIENT_WALLET`. In CI, `OP_PRIVATE_KEY` must hold the PEM text or the
+Base64-encoded PEM; `OP_PRIVATE_KEY_FILE` is for local runs only. Without all
+eight required secrets its steps are skipped and the job passes with a notice. It never runs on pull requests or on other
 branches. Each run pays real Test Wallet
 balances, including provider fees and exchange spreads, so top up the wallets
 from time to time.
@@ -2706,9 +2712,14 @@ variants, both outgoing creation forms, completed sender/receiver amounts,
 incoming completion, token rotation/revocation and grant cancellation. Previous,
 revoked and cancelled-grant tokens were rejected by the provider. These results
 cover the deployed testnet profile; they do not establish compatibility with every
-provider or optional card, subject, directed-identity and recurring-grant scenario. The
-[live end-to-end tests](#live-end-to-end-tests) now run these checks from the SDK
-repository.
+provider or optional card, subject, directed-identity and recurring-grant scenario.
+The [live end-to-end tests](#live-end-to-end-tests) now repeat most of these checks
+from the SDK repository: all 17 operations, interactive consent and callback
+verification, both outgoing creation forms (from a quote and with a direct debit
+amount), completed amounts, incoming completion, token rotation and revocation
+(rotated-out and revoked tokens must be denied with 401 or 403) and grant
+cancellation. They create quotes only with the receiver-inferred variant and do not
+check that a cancelled grant's token is rejected.
 
 ## Protocol baseline
 
