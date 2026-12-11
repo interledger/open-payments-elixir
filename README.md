@@ -2522,8 +2522,10 @@ names (never values) are printed after the results.
 `OP_BROWSER_HEADFUL=1` shows the browser, `OP_CHROME_BINARY` selects Chrome, and
 `OP_LIVE_DEBUG_DIR` saves a screenshot when consent fails (it can show account
 details, so keep it local). Failure messages name the step, error kind, HTTP
-status and operation, never tokens, keys, URLs or provider payloads; every
-assertion has its own message so ExUnit does not print compared values.
+status and operation, never tokens, keys, URLs or provider payloads. Assertions
+are written so ExUnit prints their message rather than the compared values.
+After the Test Wallet rejects a sign-in, the remaining consents in the run fail
+without signing in again, so wrong credentials cannot lock the account.
 
 Consent runs a loopback listener as the grant's finish URI, opens the provider's
 redirect in Chrome, logs in, clicks accept and reads the callback. The selectors
@@ -2532,9 +2534,11 @@ match the Test Wallet UI used by the Go and Python SDK suites
 `test/support/live/consent.ex`.
 
 The CI workflow's `live` job runs `mix test --only live` on pushes to `main`,
-nightly and on manual dispatch, after the offline checks. It reads the variables
-above from repository secrets of the same names, exposes them only to the test
-step, and is skipped when they are not set. It never runs on pull requests. Each run pays real Test Wallet
+nightly and on manual dispatch from `main`, after the offline checks. It reads
+the variables above from repository secrets of the same names and exposes them
+only to the test step. Without all of the required secrets its steps are skipped
+and the job passes with a notice. It never runs on pull requests or on other
+branches. Each run pays real Test Wallet
 balances, including provider fees and exchange spreads, so top up the wallets
 from time to time.
 
