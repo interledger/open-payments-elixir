@@ -2487,10 +2487,15 @@ in its exit callback.
 1. Create a [Test Wallet](https://wallet.interledger-test.dev) account with a EUR
    and a GBP wallet address, both at asset scale 2, and add play money to both.
 2. Generate a developer key for one of the wallets and keep the private key file.
-3. Install Chrome and a matching ChromeDriver (for example
-   `brew install --cask chromedriver`), or set `OP_CHROMEDRIVER`.
+3. Install Chrome and a ChromeDriver with the same major version, on `PATH` or
+   in `OP_CHROMEDRIVER`. Package managers can lag behind Chrome; the
+   [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/)
+   downloads have a ChromeDriver for every Chrome release.
 
-Set these environment variables (never commit them):
+Set these environment variables. Locally you can keep them in `.env.live` at the
+repository root, which Git ignores, and load it with
+`set -a; source .env.live; set +a`. Single-quote values containing `$`, `!`,
+`\`, `#`, quotes or spaces, so the shell does not change them:
 
 | Variable | Value |
 | --- | --- |
