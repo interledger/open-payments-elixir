@@ -107,7 +107,8 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
            "The new incoming payment is not on the first list page"
 
     rotated = Live.ok!(Token.rotate(client, token), "token rotate").access_token
-    Live.track(config, :receiver, rotated, grant.continue)
+    # Cleanup covers both tokens until the provider is shown to deny the old one.
+    Live.track(config, :rotated, rotated, nil)
     assert rotated.value != token.value, "Rotation returned the same token value"
 
     assert match?(
@@ -115,6 +116,9 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
              IncomingPayment.get(client, incoming.id, access_token: token)
            ),
            "The provider accepted a rotated-out token"
+
+    Live.track(config, :receiver, rotated, grant.continue)
+    Live.track(config, :rotated, nil, nil)
 
     completed =
       client
