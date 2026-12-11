@@ -123,7 +123,8 @@ defmodule OpenPayments.Test.Live do
       eur_wallet: optional(get_env, "OP_EUR_WALLET"),
       gbp_wallet: optional(get_env, "OP_GBP_WALLET"),
       login: optional(get_env, "OP_SENDER_LOGIN"),
-      password: optional(get_env, "OP_SENDER_PASSWORD")
+      # Kept verbatim: spaces at either end can be part of a password.
+      password: optional(get_env, "OP_SENDER_PASSWORD") && get_env.("OP_SENDER_PASSWORD")
     }
   end
 

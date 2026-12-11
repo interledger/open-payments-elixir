@@ -123,6 +123,18 @@ defmodule OpenPayments.LiveConfigTest do
              "https://wallet.example.com/client"
   end
 
+  test "the password keeps surrounding spaces, while a blank one still counts as unset", %{
+    env: env
+  } do
+    assert Live.config!(getter(Map.put(env, "OP_SENDER_PASSWORD", " pass word "))).password ==
+             " pass word "
+
+    assert is_nil(Live.config!(getter(Map.put(env, "OP_SENDER_PASSWORD", "   "))).password)
+
+    assert Live.skip_reason([:consent], getter(Map.put(env, "OP_SENDER_PASSWORD", "  "))) =~
+             "OP_SENDER_PASSWORD"
+  end
+
   test "an invalid key fails without echoing it", %{env: env} do
     error =
       assert_raise ExUnit.AssertionError, fn ->
