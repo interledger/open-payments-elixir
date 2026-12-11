@@ -73,6 +73,28 @@ defmodule OpenPayments.Test.Live do
     if missing != [], do: "live test settings missing: " <> Enum.join(missing, ", ")
   end
 
+  @doc """
+  `skip_reason/2` for a live test module's `@moduletag skip:`. ExUnit reports a skipped
+  test without its reason, so when live tests were requested (`--include live` or
+  `--only live`) the missing variable names are also printed to stderr. Plain
+  `mix test` prints nothing.
+  """
+  def module_skip(module, groups, get_env \\ &System.get_env/1, config \\ ExUnit.configuration()) do
+    reason = skip_reason(groups, get_env)
+
+    if reason && live_requested?(config) do
+      IO.puts(:stderr, "#{inspect(module)} skipped, #{reason}")
+    end
+
+    reason
+  end
+
+  defp live_requested?(config) do
+    config
+    |> Keyword.get(:include, [])
+    |> Enum.any?(&(&1 == :live or match?({:live, _}, &1)))
+  end
+
   @doc "Builds the authenticated client and wallet settings from the environment."
   def config!(get_env \\ &System.get_env/1) do
     key = key!(get_env)

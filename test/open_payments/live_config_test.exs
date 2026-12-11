@@ -63,6 +63,29 @@ defmodule OpenPayments.LiveConfigTest do
     end
   end
 
+  test "module skips print missing names only when live tests were requested", %{env: env} do
+    empty = getter(%{})
+
+    for include <- [[:live], [live: "true"]] do
+      output =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert Live.module_skip(SomeLiveTest, [:consent], empty, include: include) =~
+                   "OP_SENDER_LOGIN"
+        end)
+
+      assert output =~ "SomeLiveTest skipped, live test settings missing: OP_SENDER_LOGIN"
+    end
+
+    assert ExUnit.CaptureIO.capture_io(:stderr, fn ->
+             assert is_binary(Live.module_skip(SomeLiveTest, [:consent], empty, include: []))
+             assert is_binary(Live.module_skip(SomeLiveTest, [:consent], empty, []))
+
+             assert is_nil(
+                      Live.module_skip(SomeLiveTest, [:consent], getter(env), include: [:live])
+                    )
+           end) == ""
+  end
+
   test "builds a client from base64, PEM or file keys without exposing settings", %{
     env: env,
     pem: pem

@@ -20,7 +20,7 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
 
   @moduletag :live
   @moduletag timeout: 300_000
-  @moduletag skip: Live.skip_reason([:signing, :wallets, :consent])
+  @moduletag skip: Live.module_skip(__MODULE__, [:signing, :wallets, :consent])
 
   setup_all do
     config = Live.config!()
