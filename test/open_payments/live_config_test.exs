@@ -64,26 +64,27 @@ defmodule OpenPayments.LiveConfigTest do
   end
 
   test "module skips print missing names only when live tests were requested", %{env: env} do
-    empty = getter(%{})
+    test = self()
 
-    for include <- [[:live], [live: "true"]] do
-      output =
-        ExUnit.CaptureIO.capture_io(:stderr, fn ->
-          assert Live.module_skip(SomeLiveTest, [:consent], empty, include: include) =~
-                   "OP_SENDER_LOGIN"
-        end)
-
-      assert output =~ "SomeLiveTest skipped, live test settings missing: OP_SENDER_LOGIN"
+    skip = fn env, config ->
+      Live.module_skip(SomeLiveTest, [:consent],
+        get_env: getter(env),
+        config: config,
+        notify: &send(test, {:notice, &1})
+      )
     end
 
-    assert ExUnit.CaptureIO.capture_io(:stderr, fn ->
-             assert is_binary(Live.module_skip(SomeLiveTest, [:consent], empty, include: []))
-             assert is_binary(Live.module_skip(SomeLiveTest, [:consent], empty, []))
+    for include <- [[:live], [live: "true"]] do
+      assert skip.(%{}, include: include) =~ "OP_SENDER_LOGIN"
 
-             assert is_nil(
-                      Live.module_skip(SomeLiveTest, [:consent], getter(env), include: [:live])
-                    )
-           end) == ""
+      assert_received {:notice,
+                       "SomeLiveTest skipped, live test settings missing: OP_SENDER_LOGIN" <> _}
+    end
+
+    assert is_binary(skip.(%{}, include: []))
+    assert is_binary(skip.(%{}, []))
+    assert is_nil(skip.(env, include: [:live]))
+    refute_received {:notice, _}
   end
 
   test "builds a client from base64, PEM or file keys without exposing settings", %{

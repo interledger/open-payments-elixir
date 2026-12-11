@@ -2513,7 +2513,7 @@ mix test test/integration/live/scenarios_test.exs --include live
 ```
 
 Tests whose variables are unset are reported as skipped, and the missing variable
-names (never values) are printed before the run.
+names (never values) are printed after the results.
 `OP_BROWSER_HEADFUL=1` shows the browser, `OP_CHROME_BINARY` selects Chrome, and
 `OP_LIVE_DEBUG_DIR` saves a screenshot when consent fails (it can show account
 details, so keep it local). Failure messages name the step, error kind, HTTP

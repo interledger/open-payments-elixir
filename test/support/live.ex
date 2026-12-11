@@ -76,18 +76,23 @@ defmodule OpenPayments.Test.Live do
   @doc """
   `skip_reason/2` for a live test module's `@moduletag skip:`. ExUnit reports a skipped
   test without its reason, so when live tests were requested (`--include live` or
-  `--only live`) the missing variable names are also printed to stderr. Plain
-  `mix test` prints nothing.
-  """
-  def module_skip(module, groups, get_env \\ &System.get_env/1, config \\ ExUnit.configuration()) do
-    reason = skip_reason(groups, get_env)
+  `--only live`) the missing variable names are also printed to stderr after the
+  run, where trace output cannot bury them. Plain `mix test` prints nothing.
 
-    if reason && live_requested?(config) do
-      IO.puts(:stderr, "#{inspect(module)} skipped, #{reason}")
-    end
+  Options `:get_env`, `:config` and `:notify` replace the environment, the ExUnit
+  configuration and the deferred printing.
+  """
+  def module_skip(module, groups, opts \\ []) do
+    reason = skip_reason(groups, Keyword.get(opts, :get_env, &System.get_env/1))
+    config = Keyword.get_lazy(opts, :config, &ExUnit.configuration/0)
+    notify = Keyword.get(opts, :notify, &print_after_suite/1)
+
+    if reason && live_requested?(config), do: notify.("#{inspect(module)} skipped, #{reason}")
 
     reason
   end
+
+  defp print_after_suite(message), do: ExUnit.after_suite(fn _ -> IO.puts(:stderr, message) end)
 
   defp live_requested?(config) do
     config
