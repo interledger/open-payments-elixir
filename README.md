@@ -328,13 +328,17 @@ The incoming payment identifies the receiver for the quote and outgoing payment.
 ```
 
 This quote grant asks for no interaction, which auth servers usually issue
-directly. A server that requires interaction for quotes rejects the request;
-then add an `interact` block as in the sender grant below and continue it the
-same way. Persist the quote and review its debit/receive amounts. A quote can
-expire (`quote.expires_at`), for example while the user approves the sender
-grant. If it expires before the outgoing payment is created, create a new quote,
-rotating `quote_token` first if it has expired too. A new quote whose debit
-amount exceeds the granted debit limit needs a new sender grant and consent.
+directly. A server configured to require interaction for quotes rejects the
+request; what it needs instead is server-specific. Add an `interact` block as in
+the sender grant below and continue it the same way; some servers, such as
+Rafiki with quote interaction enabled, also require `"identifier" => sender.id`
+on the quote access, which the 1.5.1 quote access schema does not declare.
+Persist the quote and review its debit/receive amounts. Quotes are short-lived
+(`quote.expires_at`; Rafiki's and Dassie's default is five minutes), so one can
+easily expire while the user approves the sender grant. If it expires before the
+outgoing payment is created, create a new quote, rotating `quote_token` first if
+it has expired too. A new quote whose debit amount exceeds the granted debit
+limit needs a new sender grant and consent.
 
 ### Request sender permission
 

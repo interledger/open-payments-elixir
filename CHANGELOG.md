@@ -52,16 +52,18 @@
 - `verify_hash/2` reports an invalid `encoding` as "must be auto, base64 or
   base64url"; `hash/1` keeps "must be base64 or base64url". Add the
   `Interaction.verify_options/0` and `Interaction.context_option/0` types.
-- The README staged payment example follows the
+- The README staged payment example follows the order of the
   [one-time payment guide](https://openpayments.dev/guides/accept-otp-online-purchase/):
   it creates the quote under its own quote grant, then limits the
-  outgoing-payment grant by `receiver` and the quote's `debitAmount`. The old
-  example used `receiveAmount` alone, which does not cap what the sender pays,
-  and [Dassie][limits-dassie] refuses it.
+  outgoing-payment grant by the quote's `debitAmount`, plus the incoming payment
+  as `receiver`. The old example limited the grant by `receiver` and
+  `receiveAmount` alone, which does not cap what the sender pays, and
+  [Dassie refuses it][receive-limit-dassie].
 
 [limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
 [limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
 [limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
+[receive-limit-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
 
 ## 1.0.0
 
