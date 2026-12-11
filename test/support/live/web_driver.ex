@@ -201,13 +201,8 @@ defmodule OpenPayments.Test.Live.WebDriver do
         do: ["--headless=new"],
         else: []
 
-    # Chrome's sandbox can't start on CI runners (no user namespaces), so it is
-    # disabled there only; local runs keep it while browsing the provider's site.
-    sandbox = if System.get_env("CI") in ["true", "1"], do: ["--no-sandbox"], else: []
-
-    options = %{
-      "args" => args ++ sandbox ++ ["--disable-dev-shm-usage", "--window-size=1280,1024"]
-    }
+    # Chrome keeps its sandbox everywhere, GitHub's Ubuntu runners included.
+    options = %{"args" => args ++ ["--disable-dev-shm-usage", "--window-size=1280,1024"]}
 
     case System.get_env("OP_CHROME_BINARY") do
       binary when binary in [nil, ""] -> options
