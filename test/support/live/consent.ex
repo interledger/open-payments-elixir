@@ -56,7 +56,7 @@ defmodule OpenPayments.Test.Live.Consent do
     try do
       WebDriver.navigate!(driver, redirect)
       deadline = System.monotonic_time(:millisecond) + @timeout
-      state = %{login: nil, logins: 0, accept: nil}
+      state = %{login: nil, logins: 0, accept: nil, redirect: redirect}
       loop(driver, finish_uri, {login, password}, deadline, state)
     rescue
       error ->
@@ -85,20 +85,47 @@ defmodule OpenPayments.Test.Live.Consent do
 
   def callback(_url, _finish_uri), do: nil
 
+  @doc """
+  Whether `url` is on the same site as the consent `redirect`: the same scheme and
+  the same last two host labels (e.g. `auth.` and `wallet.interledger-test.dev`).
+  Credentials are typed and consent is accepted only on that site.
+  """
+  def same_site?(url, redirect) when is_binary(url) and is_binary(redirect) do
+    actual = URI.parse(url)
+    expected = URI.parse(redirect)
+
+    actual.scheme == expected.scheme and is_binary(actual.host) and is_binary(expected.host) and
+      site(actual.host) == site(expected.host)
+  end
+
+  def same_site?(_url, _redirect), do: false
+
+  defp site(host), do: host |> String.downcase() |> String.split(".") |> Enum.take(-2)
+
   defp loop(driver, finish_uri, credentials, deadline, state) do
-    case callback(WebDriver.current_url(driver), finish_uri) do
+    url = WebDriver.current_url(driver)
+
+    case callback(url, finish_uri) do
       %{"interact_ref" => ref, "hash" => hash} = params when ref != "" and hash != "" ->
         params
 
       _ ->
+        on_site = same_site?(url, state.redirect)
+
         if System.monotonic_time(:millisecond) > deadline do
           flunk(
             "Timed out waiting for the consent callback " <>
-              "(login submitted: #{not is_nil(state.login)}, accept clicked: #{not is_nil(state.accept)})"
+              "(on the provider's site: #{on_site}, login submitted: #{not is_nil(state.login)}, " <>
+              "accept clicked: #{not is_nil(state.accept)})"
           )
         end
 
-        state = state |> maybe_login(driver, credentials) |> maybe_accept(driver)
+        # Off the provider's site nothing is typed or clicked; the loop just waits.
+        state =
+          if on_site,
+            do: state |> maybe_login(driver, credentials) |> maybe_accept(driver),
+            else: state
+
         Process.sleep(@poll)
         loop(driver, finish_uri, credentials, deadline, state)
     end
@@ -144,8 +171,10 @@ defmodule OpenPayments.Test.Live.Consent do
            attempt(fn ->
              WebDriver.type!(driver, email, login)
              WebDriver.type!(driver, secret, password)
-             WebDriver.click!(driver, submit)
            end) do
+      # Counted before clicking: a click that reports an error may still have
+      # reached the page, and it must count toward the retry delay and the cap.
+      _ = attempt(fn -> WebDriver.click!(driver, submit) end)
       %{state | login: now(), logins: state.logins + 1}
     else
       _ -> state

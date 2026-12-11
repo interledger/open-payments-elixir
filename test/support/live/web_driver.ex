@@ -34,7 +34,8 @@ defmodule OpenPayments.Test.Live.WebDriver do
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        args: ["-c", @supervise, path, "--port=#{driver_port}", "--log-level=OFF"]
+        args: ["-c", @supervise, path, "--port=#{driver_port}", "--log-level=OFF"],
+        env: without_live_settings()
       ])
 
     {:os_pid, os_pid} = Port.info(port, :os_pid)
@@ -212,6 +213,15 @@ defmodule OpenPayments.Test.Live.WebDriver do
       binary when binary in [nil, ""] -> options
       binary -> Map.put(options, "binary", binary)
     end
+  end
+
+  # Unsets every OP_* variable for ChromeDriver and Chrome: the browser needs none of
+  # them, and the signing key and Test Wallet password stay in the test VM.
+  @doc false
+  def without_live_settings(env \\ System.get_env()) do
+    for {name, _value} <- env,
+        String.starts_with?(name, "OP_"),
+        do: {String.to_charlist(name), false}
   end
 
   defp chromedriver! do

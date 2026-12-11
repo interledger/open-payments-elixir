@@ -1,7 +1,7 @@
 defmodule OpenPayments.LiveConsentTest do
   use ExUnit.Case, async: true
 
-  alias OpenPayments.Test.Live.Consent
+  alias OpenPayments.Test.Live.{Consent, WebDriver}
 
   @finish "http://localhost:4567/open-payments/callback"
 
@@ -49,6 +49,41 @@ defmodule OpenPayments.LiveConsentTest do
 
     assert is_nil(Consent.sign_in_failure("Welcome\nLogin\nE-mail\nPassword"))
     assert is_nil(Consent.sign_in_failure("Accept the grant request from euroi?"))
+  end
+
+  test "the browser processes are started without any OP_ settings" do
+    env = %{
+      "OP_PRIVATE_KEY" => "key",
+      "OP_SENDER_PASSWORD" => "secret",
+      "PATH" => "/usr/bin",
+      "HOME" => "/home/x"
+    }
+
+    assert Enum.sort(WebDriver.without_live_settings(env)) ==
+             [{~c"OP_PRIVATE_KEY", false}, {~c"OP_SENDER_PASSWORD", false}]
+  end
+
+  test "credentials and approval stay on the consent redirect's site" do
+    redirect = "https://auth.interledger-test.dev/interact/abc/def?clientName=x"
+
+    for url <- [
+          "https://wallet.interledger-test.dev/auth/login?callbackUrl=x",
+          "https://WALLET.Interledger-Test.dev/grant-interactions",
+          "https://auth.interledger-test.dev/interact/abc/def"
+        ] do
+      assert Consent.same_site?(url, redirect)
+    end
+
+    for url <- [
+          "http://wallet.interledger-test.dev/auth/login",
+          "https://wallet.interledger-test.dev.attacker.example/auth/login",
+          "https://interledger-test.dev.example/login",
+          "http://localhost:4000/open-payments/callback",
+          "data:text/html,<form>",
+          nil
+        ] do
+      refute Consent.same_site?(url, redirect)
+    end
   end
 
   test "the loopback listener owns the finish URI's port and answers the redirect" do
