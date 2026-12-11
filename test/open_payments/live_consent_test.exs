@@ -34,15 +34,21 @@ defmodule OpenPayments.LiveConsentTest do
     end
   end
 
-  test "a visible sign-in error fails at once and names the settings to check" do
-    for text <- ["Welcome\nLogin\nInvalid credentials.\nE-mail", "Too many attempts, try later"] do
-      error = assert_raise ExUnit.AssertionError, fn -> Consent.check_sign_in!(text) end
-      assert error.message =~ "rejected the sign-in"
-      assert error.message =~ "OP_SENDER_PASSWORD"
+  test "a visible sign-in error is recognised and names the settings to check" do
+    for text <- [
+          "Welcome\nLogin\nInvalid credentials.\nE-mail",
+          "Invalid email or password",
+          "Incorrect password",
+          "Too many attempts, try later",
+          "Your account is locked"
+        ] do
+      message = Consent.sign_in_failure(text)
+      assert message =~ "rejected the sign-in"
+      assert message =~ "OP_SENDER_PASSWORD"
     end
 
-    assert Consent.check_sign_in!("Welcome\nLogin\nE-mail\nPassword") == :ok
-    assert Consent.check_sign_in!("Accept the grant request from euroi?") == :ok
+    assert is_nil(Consent.sign_in_failure("Welcome\nLogin\nE-mail\nPassword"))
+    assert is_nil(Consent.sign_in_failure("Accept the grant request from euroi?"))
   end
 
   test "the loopback listener owns the finish URI's port and answers the redirect" do

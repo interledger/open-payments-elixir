@@ -22,11 +22,13 @@ defmodule OpenPayments.Test.Live.Consent do
   @timeout 120_000
   @poll 250
   # Retry a login or accept click that left the page unchanged, e.g. a click that
-  # landed before the page finished hydrating. Login is capped, and a visible
-  # sign-in error stops at once, so wrong credentials can't lock the account.
+  # landed before the page finished hydrating. Login is capped, a visible sign-in
+  # error stops at once, and after one failed sign-in the rest of the run makes no
+  # further attempts, so wrong credentials can't lock the account.
   @retry_after 5_000
   @max_logins 3
-  @login_errors ~r/invalid credentials|incorrect (e-?mail|password)|too many (attempts|requests)/i
+  @login_errors ~r/invalid (credentials|e-?mail|password|login)|incorrect (credentials|e-?mail|password)|wrong (e-?mail|password)|too many (attempts|requests)|account (is )?locked/i
+  @sign_in_failed {__MODULE__, :sign_in_failed}
 
   @doc "Starts a loopback callback listener; returns its finish URI and a stop function."
   def listen do
@@ -45,6 +47,10 @@ defmodule OpenPayments.Test.Live.Consent do
   `%{"interact_ref" => ref, "hash" => hash}` from the finish redirect.
   """
   def approve!(redirect, finish_uri, login, password) do
+    with reason when is_binary(reason) <- :persistent_term.get(@sign_in_failed, nil) do
+      flunk("Consent not attempted, a sign-in earlier in this run failed: " <> reason)
+    end
+
     driver = WebDriver.start!()
 
     try do
@@ -98,29 +104,32 @@ defmodule OpenPayments.Test.Live.Consent do
     end
   end
 
-  @doc "Fails when page text shows the Test Wallet rejected the sign-in."
-  def check_sign_in!(page_text) do
+  @doc "A failure message when page text shows the Test Wallet rejected the sign-in, else nil."
+  def sign_in_failure(page_text) do
     case Regex.run(@login_errors, page_text) do
       [error | _] ->
-        flunk(
-          "The Test Wallet rejected the sign-in (#{error}). Check OP_SENDER_LOGIN and " <>
-            "OP_SENDER_PASSWORD; in a sourced env file, single-quote a password with $, !, \\, # or quotes"
-        )
+        "The Test Wallet rejected the sign-in (#{error}). Check OP_SENDER_LOGIN and " <>
+          "OP_SENDER_PASSWORD; in a sourced env file, single-quote a password with $, !, \\, # or quotes"
 
       nil ->
-        :ok
+        nil
     end
   end
 
   defp maybe_login(state, driver, credentials) do
-    if state.login, do: check_sign_in!(WebDriver.page_text(driver))
+    with true <- is_integer(state.login),
+         failure when is_binary(failure) <- sign_in_failure(WebDriver.page_text(driver)) do
+      give_up!(failure)
+    end
 
     cond do
       not due?(state.login) ->
         state
 
       state.logins >= @max_logins and is_binary(WebDriver.find_ready(driver, @email)) ->
-        flunk("The Test Wallet login form was still shown after #{@max_logins} sign-in attempts")
+        give_up!(
+          "The Test Wallet login form was still shown after #{@max_logins} sign-in attempts"
+        )
 
       true ->
         submit_login(state, driver, credentials)
@@ -151,6 +160,12 @@ defmodule OpenPayments.Test.Live.Consent do
     else
       _ -> state
     end
+  end
+
+  # Remembered for the rest of the VM's run, so later consents don't sign in again.
+  defp give_up!(message) do
+    :persistent_term.put(@sign_in_failed, message)
+    flunk(message)
   end
 
   defp due?(nil), do: true
