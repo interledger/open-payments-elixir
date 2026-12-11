@@ -22,6 +22,8 @@ defmodule OpenPayments.Test.Live do
   alias OpenPayments.Types.{AccessToken, Amount, Continuation, JWKS}
 
   @delivery_timeout 60_000
+  # Upper bound on the provider's `continue.wait`, so a large value can't stall a run.
+  @max_continue_wait 60_000
 
   @manifest_path Path.expand("../integration/live/scenarios.json", __DIR__)
   @external_resource @manifest_path
@@ -184,8 +186,10 @@ defmodule OpenPayments.Test.Live do
         "grant request"
       )
 
-    assert %AccessToken{} = grant.access_token, "Expected a non-interactive grant"
+    # Track before asserting, so an unexpected response still cancels the grant.
     track(config, name, grant.access_token, grant.continue)
+    # match?/2, because a failed `assert pattern = expr` prints `expr`, not the message.
+    assert match?(%AccessToken{}, grant.access_token), "Expected a non-interactive grant"
     grant
   end
 
@@ -213,6 +217,8 @@ defmodule OpenPayments.Test.Live do
         |> ok!("interactive grant request")
 
       received_at = System.monotonic_time(:millisecond)
+      # Cancels the pending grant if consent, hash verification or continue fails.
+      track(config, name, grant.access_token, grant.continue)
 
       assert is_nil(grant.access_token) and is_binary(grant.interact.redirect),
              "Expected a pending grant with an interaction redirect"
@@ -232,13 +238,13 @@ defmodule OpenPayments.Test.Live do
       wait_ms =
         (grant.continue.wait || 0) * 1_000 - (System.monotonic_time(:millisecond) - received_at)
 
-      if wait_ms > 0, do: Process.sleep(wait_ms)
+      if wait_ms > 0, do: Process.sleep(min(wait_ms, @max_continue_wait))
 
       continued =
         ok!(Grant.continue(client, grant.continue, %{"interact_ref" => ref}), "grant continue")
 
-      assert %AccessToken{} = continued.access_token, "Expected a token after consent"
-      track(config, name, continued.access_token, continued.continue)
+      track(config, name, continued.access_token, continued.continue || grant.continue)
+      assert match?(%AccessToken{}, continued.access_token), "Expected a token after consent"
       continued
     after
       stop.()
@@ -247,17 +253,15 @@ defmodule OpenPayments.Test.Live do
 
   @doc """
   Registers best-effort cleanup under `name`, so a failing test still revokes the
-  token and cancels the grant. Call again with the same name after rotation.
+  token and cancels the grant. Either may be nil (a pending grant has no token yet).
+  Call again with the same name after continuation or rotation.
   """
-  def track(
-        %__MODULE__{client: client},
-        name,
-        %AccessToken{} = token,
-        %Continuation{} = continuation
-      ) do
+  def track(%__MODULE__{client: client}, name, token, continuation)
+      when (is_nil(token) or is_struct(token, AccessToken)) and
+             (is_nil(continuation) or is_struct(continuation, Continuation)) do
     ExUnit.Callbacks.on_exit({__MODULE__, name}, fn ->
-      _ = Token.revoke(client, token)
-      _ = Grant.cancel(client, continuation)
+      if token, do: _ = Token.revoke(client, token)
+      if continuation, do: _ = Grant.cancel(client, continuation)
     end)
   end
 
@@ -312,7 +316,8 @@ defmodule OpenPayments.Test.Live do
     refute outgoing.failed, "The provider reported a failed outgoing payment"
 
     cond do
-      outgoing.failed == false and outgoing.sent_amount == outgoing.debit_amount and
+      # `failed` may be omitted (nil); the refute above already rejects true.
+      outgoing.sent_amount == outgoing.debit_amount and
           same_amount?(incoming.received_amount, expected) ->
         {outgoing, incoming}
 
