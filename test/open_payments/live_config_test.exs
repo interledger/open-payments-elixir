@@ -74,7 +74,7 @@ defmodule OpenPayments.LiveConfigTest do
       )
     end
 
-    for include <- [[:live], [live: "true"]] do
+    for include <- [[:live], [live: "true"], [location: {"live_test.exs", 37}]] do
       assert skip.(%{}, include: include) =~ "OP_SENDER_LOGIN"
 
       assert_received {:notice,

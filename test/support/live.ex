@@ -94,10 +94,15 @@ defmodule OpenPayments.Test.Live do
 
   defp print_after_suite(message), do: ExUnit.after_suite(fn _ -> IO.puts(:stderr, message) end)
 
+  # `--include live`, `--only live`, or a `path:line` run, which includes by location.
   defp live_requested?(config) do
     config
     |> Keyword.get(:include, [])
-    |> Enum.any?(&(&1 == :live or match?({:live, _}, &1)))
+    |> Enum.any?(fn
+      :live -> true
+      {key, _} -> key in [:live, :location, :line]
+      _ -> false
+    end)
   end
 
   @doc "Builds the authenticated client and wallet settings from the environment."
