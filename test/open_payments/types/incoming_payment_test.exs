@@ -36,10 +36,12 @@ defmodule OpenPayments.Types.IncomingPaymentTest do
         do: assert(base["properties"][field]["format"] == "date-time")
   end
 
-  test "round trips valid standalone and all list/completion examples with typed amounts" do
+  test "round trips all standalone, list and completion examples with typed amounts" do
     document = Specification.document(:resource)
     {:ok, schema} = Specification.fetch_schema(:resource, "incoming-payment")
-    standalone = Enum.filter(schema["examples"], &Map.has_key?(&1, "completed"))
+    # Spec 1.5.1 added the `completed` field the 1.5.0 standalone example omitted.
+    standalone = schema["examples"]
+    assert Enum.all?(standalone, &Map.has_key?(&1, "completed"))
 
     complete =
       document["paths"]["/incoming-payments/{id}/complete"]["post"]["responses"]["200"]["content"][
@@ -62,17 +64,6 @@ defmodule OpenPayments.Types.IncomingPaymentTest do
       assert :ok = IncomingPayment.validate(payment)
       assert IncomingPayment.to_map(payment) == wire
       assert Jason.decode!(Jason.encode!(payment)) == wire
-    end
-  end
-
-  test "rejects the inconsistent bundled example missing completed instead of applying the default" do
-    {:ok, schema} = Specification.fetch_schema(:resource, "incoming-payment")
-    missing = Enum.reject(schema["examples"], &Map.has_key?(&1, "completed"))
-    assert length(missing) == 1
-
-    for wire <- missing do
-      assert {:error, %Error{validation_errors: [%{field: :completed}]}} =
-               IncomingPayment.from_map(wire)
     end
   end
 

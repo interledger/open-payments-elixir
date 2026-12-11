@@ -199,11 +199,23 @@ defmodule OpenPayments.Types.GrantRequestTest do
       "identifier" => "https://wallet.example.com/alice"
     }
 
-    invalid = Map.put(outgoing, "limits", %{"debitAmount" => amount, "receiveAmount" => amount})
-    wire = Map.put(@grant, "access_token", %{"access" => [outgoing, invalid]})
+    both = Map.put(outgoing, "limits", %{"debitAmount" => amount, "receiveAmount" => amount})
+    wire = Map.put(@grant, "access_token", %{"access" => [outgoing, both]})
+    assert {:ok, request} = GrantRequest.from_map(wire)
+    assert GrantRequest.to_map(request) == wire
 
-    assert {:error, %Error{validation_errors: [%{field: "access_token.access[1].limits"}]}} =
-             GrantRequest.from_map(wire)
+    invalid =
+      Map.put(outgoing, "limits", %{
+        "debitAmount" => amount,
+        "receiveAmount" => %{amount | "value" => "-1"}
+      })
+
+    wire = Map.put(@grant, "access_token", %{"access" => [both, invalid]})
+
+    assert {:error,
+            %Error{
+              validation_errors: [%{field: "access_token.access[1].limits.receive_amount.value"}]
+            }} = GrantRequest.from_map(wire)
 
     card = %{
       "tlvData" => "private-card",

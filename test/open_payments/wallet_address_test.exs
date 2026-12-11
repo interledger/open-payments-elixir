@@ -75,6 +75,7 @@ defmodule OpenPayments.WalletAddressTest do
           "http://localhost:3000/alice",
           "https://wallet.example.com:443/alice",
           "https://wallet.example.com:8443/alice",
+          "https://wallet.example.com:/alice",
           "https://alice@wallet.example.com/alice",
           "https://wallet.example.com/alice?",
           "https://wallet.example.com/alice?x=1",
@@ -87,6 +88,93 @@ defmodule OpenPayments.WalletAddressTest do
 
     assert {:error, %Error{kind: :configuration, operation: :get_wallet_address}} =
              WalletAddress.get(nil, "https://wallet.example.com")
+  end
+
+  test "names both port opt-ins without echoing the rejected wallet URL" do
+    {:ok, client} = Client.new_public()
+
+    assert {:error, %Error{kind: :validation, validation_errors: [error]} = failure} =
+             WalletAddress.get(client, "https://secret-host.example.com:8443/alice")
+
+    assert error.field == :wallet_address
+    assert error.message =~ "allow_http (HTTP)"
+    assert error.message =~ "allow_wallet_address_port (HTTPS)"
+    assert error.message =~ "ports must be 1 to 65535"
+    refute inspect(Map.from_struct(failure)) =~ "secret-host"
+  end
+
+  test "requests explicit HTTPS ports only when allow_wallet_address_port is enabled" do
+    Process.put({TransportAdapter, :callback}, fn request ->
+      send(self(), {:requested, URI.to_string(request.url)})
+
+      body =
+        if String.ends_with?(request.url.path, "/jwks.json"),
+          do: %{"keys" => []},
+          else: Map.put(@wallet, "id", "https://d6.localhost:28006/pay/dsusd")
+
+      {request, Req.Response.new(body: Jason.encode!(body))}
+    end)
+
+    {:ok, client} = Client.new_public(adapter: TransportAdapter, allow_wallet_address_port: true)
+    assert Client.allow_wallet_address_port?(client)
+    refute Client.allow_http?(client)
+
+    assert {:ok, %WalletData{id: "https://d6.localhost:28006/pay/dsusd"}} =
+             WalletAddress.get(client, "https://d6.localhost:28006/pay/dsusd")
+
+    assert_receive {:requested, "https://d6.localhost:28006/pay/dsusd"}
+
+    assert {:ok, _keys} = WalletAddress.get_keys(client, "https://wallet.example.com:8443/alice")
+    assert_receive {:requested, "https://wallet.example.com:8443/alice/jwks.json"}
+
+    # Default and empty ports are equivalent to no port (RFC 3986 section 6.2.3).
+    for {input, expected} <- [
+          {"https://wallet.example.com:443/alice", "https://wallet.example.com/alice"},
+          {"https://wallet.example.com:/alice", "https://wallet.example.com/alice"},
+          {"https://wallet.example.com:08443/alice", "https://wallet.example.com:8443/alice"},
+          {"https://[2001:db8::1]:8443/alice", "https://[2001:db8::1]:8443/alice"}
+        ] do
+      assert {:ok, _wallet} = WalletAddress.get(client, input)
+      assert_receive {:requested, ^expected}
+    end
+
+    # An empty HTTP port is likewise the default port under allow_http.
+    {:ok, local} = Client.new_public(adapter: TransportAdapter, allow_http: true)
+    refute Client.allow_wallet_address_port?(local)
+    assert {:ok, _wallet} = WalletAddress.get(local, "http://localhost:/alice")
+    assert_receive {:requested, "http://localhost/alice"}
+  end
+
+  test "keeps the other wallet URL rules when allow_wallet_address_port is enabled" do
+    Process.put({TransportAdapter, :callback}, fn _ ->
+      flunk("invalid identifiers must not be requested")
+    end)
+
+    {:ok, client} = Client.new_public(adapter: TransportAdapter, allow_wallet_address_port: true)
+
+    for input <- [
+          "https://wallet.example.com:8443/alice?",
+          "https://wallet.example.com:8443/alice?x=1",
+          "https://wallet.example.com:8443/alice#",
+          "https://alice@wallet.example.com:8443/alice",
+          "https://wallet.example.com:65536/alice",
+          "https://wallet.example.com:0/alice",
+          "https://wallet.example.com:00/alice",
+          "http://localhost:3000/alice",
+          "http://wallet.example.com/alice",
+          "ftp://wallet.example.com:21/alice",
+          "$wallet.example.com:8443/alice"
+        ] do
+      assert {:error, %Error{kind: :validation, operation: :get_wallet_address}} =
+               WalletAddress.get(client, input)
+    end
+
+    {:ok, local} = Client.new_public(adapter: TransportAdapter, allow_http: true)
+
+    for input <- ["http://localhost:0/alice", "http://localhost:00/alice"] do
+      assert {:error, %Error{kind: :validation, operation: :get_wallet_address}} =
+               WalletAddress.get(local, input)
+    end
   end
 
   test "keeps response-model URI validation independent of discovery URL policy" do

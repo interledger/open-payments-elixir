@@ -41,6 +41,23 @@ defmodule OpenPayments.Types.TokenRotationResponseTest do
     end
   end
 
+  test "decodes a rotated token granting outgoing-payment limits with both amounts" do
+    amount = %{"value" => "500", "assetCode" => "USD", "assetScale" => 2}
+
+    wire =
+      put_in(@wire, ["access_token", "access"], [
+        %{
+          "type" => "outgoing-payment",
+          "actions" => ["create"],
+          "identifier" => "https://wallet.example.com/alice",
+          "limits" => %{"debitAmount" => amount, "receiveAmount" => amount}
+        }
+      ])
+
+    assert {:ok, %TokenRotationResponse{} = response} = TokenRotationResponse.from_map(wire)
+    assert TokenRotationResponse.to_map(response) == wire
+  end
+
   test "requires the issued token wrapper, rejects null and safely prefixes nested errors" do
     for {wire, field} <- [
           {%{}, :access_token},

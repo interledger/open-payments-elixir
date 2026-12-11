@@ -90,6 +90,25 @@ Production discovery identifiers follow the [wallet-address URL rules](https://o
 HTTPS without user-info, explicit port, query or fragment. HTTP development URLs
 may include a local port when enabled. This request-side policy is stricter than
 Node's generic URL handling; the response model continues to follow its URI schema.
+
+Some development and staging servers serve HTTPS wallet addresses on a port other
+than 443, for example Dassie dev nodes without their port-443 proxy. Open Payments
+says such URLs are not valid wallet addresses, so accepting them is a separate
+opt-in:
+
+```elixir
+{:ok, client} = OpenPayments.Client.new_public(allow_wallet_address_port: true)
+{:ok, wallet} = OpenPayments.WalletAddress.get(client, "https://d6.localhost:28006/pay/dsusd")
+```
+
+`allow_wallet_address_port` (default `false`) applies to `get/2`, `get_keys/2` and
+the `wallet_address` of `new_authenticated/1`. It does not imply `allow_http`, and
+it leaves the other rules in place: no user-info, query or fragment. A default or
+empty port normalizes away (`https://host:443/alice` becomes `https://host/alice`).
+Payment pointers never accept a port ([syntax](https://paymentpointers.org/syntax/)),
+so pass the full HTTPS URL. Resource URLs, such as grant and payment endpoints,
+accept HTTPS ports without this option.
+
 Automatic payment-pointer resolution is an Elixir convenience. Redirects are not
 followed. Grant/token management, incoming-payment operations, quote operations
 and outgoing-payment create/read/list and grant-spent operations are available.
@@ -210,7 +229,11 @@ configuration error without retaining rejected values or generating a replacemen
 key. No key source is guessed from a string.
 
 The constructor accepts the same HTTP options as `new_public/1`. Wallet identities
-use the same URL/payment-pointer rules as discovery and are normalized once.
+use the same URL/payment-pointer rules as discovery, including the
+`allow_http` and `allow_wallet_address_port` opt-ins, and are normalized once.
+`Grant.request/3` already fills a map payload's missing `client` with that
+normalized identity, so this also covers a development wallet on an HTTPS port.
+A typed `GrantRequest` always carries its own `client`.
 Construction makes no HTTP requests and does not check wallet/key registration.
 Client inspection omits the identity, key and custom headers. Access tokens remain
 per-call data rather than client state. Public reads stay unsigned, following
@@ -285,6 +308,38 @@ token, so a pending grant cannot accidentally reach payment creation.
 Keep `incoming.id`, `receiver_token` and the latest receiver continuation data.
 The incoming payment identifies the receiver for the quote and outgoing payment.
 
+### Quote the payment
+
+```elixir
+{:ok, quote_grant} =
+  Grant.request(client, sender.auth_server, %{
+    "access_token" => %{"access" => [%{"type" => "quote", "actions" => ["create", "read"]}]}
+  })
+
+%AccessToken{} = quote_token = quote_grant.access_token
+
+{:ok, quote} =
+  Quote.create(
+    client,
+    sender.resource_server,
+    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
+    access_token: quote_token
+  )
+```
+
+This quote grant asks for no interaction, which auth servers usually issue
+directly. A server configured to require interaction for quotes rejects the
+request; what it needs instead is server-specific. Add an `interact` block as in
+the sender grant below and continue it the same way; some servers, such as
+Rafiki with quote interaction enabled, also require `"identifier" => sender.id`
+on the quote access, which the 1.5.1 quote access schema does not declare.
+Persist the quote and review its debit/receive amounts. Quotes are short-lived
+(`quote.expires_at`; Rafiki's and Dassie's default is five minutes), so one can
+easily expire while the user approves the sender grant. If it expires before the
+outgoing payment is created, create a new quote, rotating `quote_token` first if
+it has expired too. A new quote whose debit amount exceeds the granted debit
+limit needs a new sender grant and consent.
+
 ### Request sender permission
 
 ```elixir
@@ -295,12 +350,18 @@ grant_endpoint = sender.auth_server
   Grant.request(client, grant_endpoint, %{
     "access_token" => %{
       "access" => [
-        %{"type" => "quote", "actions" => ["create"]},
         %{
           "type" => "outgoing-payment",
           "actions" => ["create", "read"],
           "identifier" => sender.id,
-          "limits" => %{"receiver" => incoming.id, "receiveAmount" => receive_amount}
+          "limits" => %{
+            "receiver" => incoming.id,
+            "debitAmount" => %{
+              "value" => quote.debit_amount.value,
+              "assetCode" => quote.debit_amount.asset_code,
+              "assetScale" => quote.debit_amount.asset_scale
+            }
+          }
         }
       ]
     },
@@ -310,6 +371,16 @@ grant_endpoint = sender.auth_server
     }
   })
 ```
+
+The debit limit caps what the sender pays at the quoted debit amount, which the
+user sees and approves during interaction, following the
+[one-time payment guide](https://openpayments.dev/guides/accept-otp-online-purchase/).
+Do not limit the grant by `receiveAmount` alone: it does not cap what the sender
+pays, and auth servers such as [Dassie][staged-dassie-gnap] refuse it
+([decision record][staged-dassie-decision]).
+
+[staged-dassie-gnap]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs#L166-L190
+[staged-dassie-decision]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
 
 Persist the grant, client nonce, initial endpoint and receipt time in the
 correlated application session. Preserve the effective endpoint spelling used
@@ -344,26 +415,14 @@ still lack an access token. In that case pause, honor its new `wait` and continu
 the existing grant when appropriate; do not resubmit an already consumed callback
 reference or recreate the grant automatically.
 
-### Create a quote and submit once
+### Submit once
 
-Once the latest sender response contains an issued token:
+Once the latest sender response contains an issued token, send one creation
+request for the approved quote:
 
 ```elixir
 %AccessToken{} = sender_token = sender_grant.access_token
 
-{:ok, quote} =
-  Quote.create(
-    client,
-    sender.resource_server,
-    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
-    access_token: sender_token
-  )
-```
-
-Persist and review the quote's debit/receive amounts before approving submission.
-Once the application has approved that quote, send one creation request:
-
-```elixir
 {:ok, outgoing} =
   OutgoingPayment.create(
     client,
@@ -393,8 +452,9 @@ to transfer the outstanding balance:
 ```
 
 You can let access expire naturally rather than explicitly retiring credentials
-after every payment. The token's optional `expires_in` (`sender_token.expires_in`
-or `receiver_token.expires_in`) gives its lifetime in seconds. Record its timing
+after every payment. The token's optional `expires_in` (`quote_token.expires_in`,
+`sender_token.expires_in` or `receiver_token.expires_in`) gives its lifetime in
+seconds. Record its timing
 when issued/received and stop using it for resource requests once it expires.
 The [Open Payments rotation guide](https://openpayments.dev/sdk/token-rotate/)
 describes a 10-minute default, but the provider chooses the lifetime: use returned
@@ -425,8 +485,10 @@ requires them. These calls are optional workflow decisions, not a mandatory fina
 step after every payment:
 
 ```elixir
+:ok = Token.revoke(client, quote_token)
 :ok = Token.revoke(client, sender_token)
 :ok = Token.revoke(client, receiver_token)
+:ok = Grant.cancel(client, quote_grant.continue)
 :ok = Grant.cancel(client, sender_grant.continue)
 :ok = Grant.cancel(client, receiver_grant.continue)
 ```
@@ -833,10 +895,23 @@ Outgoing-payment limits are described by `OpenPayments.Types.OutgoingLimits`:
 ```
 
 An empty object or limits without an amount are allowed. `debit_amount` and
-`receive_amount` become typed `Amount` structs; at most one may be supplied.
-This exclusivity follows Node's grant-request validation in addition to the
-schema's permissive `anyOf` branches. Amount fields are validated whenever
-present. Optional-field omission becomes nil; explicit JSON null is rejected.
+`receive_amount` become typed `Amount` structs, and either, both or neither may
+be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
+`anyOf` of open objects, so both amounts together are valid. Node SDK 7.4.0
+refuses that in grant requests; this SDK leaves the decision to the auth server.
+Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
+a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] accepts
+it and enforces both limits. Dassie also refuses `receiveAmount` without
+`debitAmount`, because that does not cap what the sender pays
+([decision record][staged-dassie-decision]). Grant, grant-continuation and
+token-rotation responses that grant both also decode. Quote and outgoing-payment creation still
+accept at most one amount, never both. Amount fields are validated whenever
+present, and `OutgoingLimits.from_map/1` reports every invalid limit field.
+Optional-field omission becomes nil; explicit JSON null is rejected.
+
+[limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
+[limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
+[limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 
 Receivers follow the schema's absolute-URI format and HTTP(S) incoming-payment
 URL pattern, with tenant paths and opaque identifiers preserved. Intervals follow
@@ -2077,9 +2152,9 @@ payment.received_amount.value
 ```
 
 Required fields are `id`, `walletAddress`, `completed`, `receivedAmount` and
-`createdAt`. The model does not fill the schema's `completed` default: one bundled
-standalone example omits that required field and is explicitly tested as invalid.
-All valid list/completion examples round trip unchanged.
+`createdAt`. The model does not fill the schema's `completed` default, so a
+payment without `completed` is invalid. All bundled standalone, list and
+completion examples round trip unchanged.
 
 Amounts become typed `Amount` structs. Optional `incomingAmount`, `expiresAt` and
 JSON-object `metadata` become nil when omitted; explicit null is invalid. Empty
@@ -2410,6 +2485,11 @@ export OPEN_PAYMENTS_INTEGRATION_WALLET_ADDRESS='$wallet.example.com/alice'
 mix test test/integration/discovery_test.exs --include integration
 ```
 
+For a development wallet on an HTTPS port other than 443, also set
+`OPEN_PAYMENTS_INTEGRATION_ALLOW_WALLET_ADDRESS_PORT=true`. Both checks then
+build their clients with `allow_wallet_address_port: true`. Accepted values are
+`true` and `false`; unset or blank means `false`, and anything else fails the run.
+
 These two checks use real HTTPS requests for wallet information and its JWKS.
 They need no private key or access token. Provider URLs come from configuration
 and discovery; no hostnames, tenant paths or auth/resource ports are assumed.
@@ -2608,7 +2688,7 @@ passing these tests does not establish final-GNAP-profile or live ASE compatibil
 
 The SDK supports Elixir 1.17 and later on compatible OTP versions. CI checks
 Elixir 1.17 / OTP 26, Elixir 1.19 / OTP 28 and Elixir 1.20 / OTP 29. It implements
-all 17 HTTP operations in the bundled Open Payments 1.5.0 specification.
+all 17 HTTP operations in the bundled Open Payments 1.5.1 specification.
 
 The primary behavioral reference is
 [Node SDK 7.4.0](https://github.com/interledger/open-payments-node/tree/8391a1c9e33ee157d918f753f7c06d7ce3e2fd80/packages/open-payments).
@@ -2632,7 +2712,7 @@ repository.
 
 ## Protocol baseline
 
-The SDK targets Open Payments specification 1.5.0. Its specification artifacts are
+The SDK targets Open Payments specification 1.5.1. Its specification artifacts are
 bundled with the package; consumers do not need Git submodules.
 
 The source of truth is the shared
