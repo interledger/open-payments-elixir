@@ -9,6 +9,7 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
 
   alias OpenPayments.{
     Client,
+    Grant,
     IncomingPayment,
     OutgoingPayment,
     Quote,
@@ -122,7 +123,15 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
 
     assert completed.completed == true, "Completion did not mark the payment completed"
 
-    Live.retire!(config, :receiver, rotated, grant.continue)
+    Live.ok!(
+      IncomingPayment.get(client, incoming.id, access_token: rotated),
+      "incoming read before revoke"
+    )
+
+    # Check the denial before cancelling the grant, so a cancel that also ends the
+    # grant's tokens cannot hide a revoke that did nothing. Cleanup still cancels.
+    Live.ok!(Token.revoke(client, rotated), "token revoke")
+    Live.track(config, :receiver, nil, grant.continue)
 
     # Only an authorization denial shows revocation; a 5xx or 429 must fail the test.
     assert match?(
@@ -130,6 +139,9 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
              IncomingPayment.get(client, incoming.id, access_token: rotated)
            ),
            "The provider did not deny a revoked token with 401 or 403"
+
+    Live.ok!(Grant.cancel(client, grant.continue), "grant cancel")
+    Live.track(config, :receiver, nil, nil)
   end
 
   @tag scenario: "operations-outgoing"
