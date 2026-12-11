@@ -164,6 +164,30 @@ defmodule OpenPayments.Types.GrantResponseTest do
     end
   end
 
+  test "decodes granted outgoing-payment limits with both debit and receive amounts" do
+    limits = %{
+      "debitAmount" => %{"value" => "500", "assetCode" => "USD", "assetScale" => 2},
+      "receiveAmount" => %{"value" => "450", "assetCode" => "EUR", "assetScale" => 2}
+    }
+
+    wire =
+      put_in(@approved, ["access_token", "access"], [
+        %{
+          "type" => "outgoing-payment",
+          "actions" => ["create", "read"],
+          "identifier" => "https://wallet.example.com/alice",
+          "limits" => limits
+        }
+      ])
+
+    assert {:ok, %GrantResponse{access_token: %AccessToken{access: [access]}} = response} =
+             GrantResponse.from_map(wire)
+
+    assert access.limits.debit_amount.value == "500"
+    assert access.limits.receive_amount.value == "450"
+    assert GrantResponse.to_map(response) == wire
+  end
+
   test "retains full nested access and card payload error paths" do
     wire =
       put_in(@approved, ["access_token", "access"], [

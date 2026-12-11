@@ -856,10 +856,21 @@ Outgoing-payment limits are described by `OpenPayments.Types.OutgoingLimits`:
 ```
 
 An empty object or limits without an amount are allowed. `debit_amount` and
-`receive_amount` become typed `Amount` structs; at most one may be supplied.
-This exclusivity follows Node's grant-request validation in addition to the
-schema's permissive `anyOf` branches. Amount fields are validated whenever
-present. Optional-field omission becomes nil; explicit JSON null is rejected.
+`receive_amount` become typed `Amount` structs, and either, both or neither may
+be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
+`anyOf` of open objects, so both amounts together are valid. Node SDK 7.4.0
+refuses that in grant requests; this SDK leaves the decision to the auth server.
+Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
+a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] accepts
+it and enforces both limits. Grant, grant-continuation and token-rotation
+responses that grant both also decode. Quote and outgoing-payment creation still
+accept at most one amount, never both. Amount fields are validated whenever
+present, and `OutgoingLimits.from_map/1` reports every invalid limit field.
+Optional-field omission becomes nil; explicit JSON null is rejected.
+
+[limits-spec-1.5.1]: https://github.com/interledger/open-payments-specifications/blob/v1.5.1/openapi/auth-server.yaml
+[limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
+[limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 
 Receivers follow the schema's absolute-URI format and HTTP(S) incoming-payment
 URL pattern, with tenant paths and opaque identifiers preserved. Intervals follow
@@ -2100,9 +2111,9 @@ payment.received_amount.value
 ```
 
 Required fields are `id`, `walletAddress`, `completed`, `receivedAmount` and
-`createdAt`. The model does not fill the schema's `completed` default: one bundled
-standalone example omits that required field and is explicitly tested as invalid.
-All valid list/completion examples round trip unchanged.
+`createdAt`. The model does not fill the schema's `completed` default, so a
+payment without `completed` is invalid. All bundled standalone, list and
+completion examples round trip unchanged.
 
 Amounts become typed `Amount` structs. Optional `incomingAmount`, `expiresAt` and
 JSON-object `metadata` become nil when omitted; explicit null is invalid. Empty
@@ -2550,7 +2561,7 @@ passing these tests does not establish final-GNAP-profile or live ASE compatibil
 
 The SDK supports Elixir 1.17 and later on compatible OTP versions. CI checks
 Elixir 1.17 / OTP 26, Elixir 1.19 / OTP 28 and Elixir 1.20 / OTP 29. It implements
-all 17 HTTP operations in the bundled Open Payments 1.5.0 specification.
+all 17 HTTP operations in the bundled Open Payments 1.5.1 specification.
 
 The primary behavioral reference is
 [Node SDK 7.4.0](https://github.com/interledger/open-payments-node/tree/8391a1c9e33ee157d918f753f7c06d7ce3e2fd80/packages/open-payments).
@@ -2572,7 +2583,7 @@ provider or optional card, subject, directed-identity and recurring-grant scenar
 
 ## Protocol baseline
 
-The SDK targets Open Payments specification 1.5.0. Its specification artifacts are
+The SDK targets Open Payments specification 1.5.1. Its specification artifacts are
 bundled with the package; consumers do not need Git submodules.
 
 The source of truth is the shared

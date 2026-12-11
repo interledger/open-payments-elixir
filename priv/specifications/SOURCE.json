@@ -1,5 +1,5 @@
 {
-  "commit": "a2da29bef26e8d50a042d9f71ed6d3bd88ef6058",
+  "commit": "e09424bb04bab698a79e4f76a4022322de9709f2",
   "files": [
     "auth-server.json",
     "resource-server.json",
@@ -8,9 +8,9 @@
   "license": "Apache-2.0",
   "repository": "https://github.com/interledger/open-payments-specifications",
   "sha256": {
-    "auth-server.json": "d2ae2401118fa8cbd701f99fa13bc7e4e50a34fce5dfc67e1384c7c19fbee4aa",
-    "resource-server.json": "368902368da38539ba616e39f9b66c577419f9fbc8ac51f217be9b068b49a3a3",
-    "wallet-address-server.json": "4bdce04df746f5156a7210dcf9e2aa332165ac887e06902d65bf38404a369239"
+    "auth-server.json": "bd0bdb187a38cba98046186d3965bda11e698daec33eb608c3c9da87c978d84d",
+    "resource-server.json": "0f0e15f61004b5197fd14903119eca271630341880383aee2919abbf1cc67cd4",
+    "wallet-address-server.json": "de9be6fea6b509f81524c64d99a72706c3fc0779fbd00c306581cc968fd92f84"
   },
-  "version": "1.5.0"
+  "version": "1.5.1"
 }

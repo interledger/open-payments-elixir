@@ -108,23 +108,81 @@ defmodule OpenPayments.Types.OutgoingLimitsTest do
     end
   end
 
-  test "rejects simultaneous debit and receive amounts in wire data and manual structs" do
-    for wire <- [
-          %{"debitAmount" => @amount, "receiveAmount" => @amount},
-          %{"debitAmount" => nil, "receiveAmount" => @amount},
-          %{"debitAmount" => @amount, "receiveAmount" => nil}
+  test "accepts debit and receive amounts together, as the schema's anyOf allows" do
+    receive = %{"value" => "450", "assetCode" => "EUR", "assetScale" => 2}
+
+    wire = %{
+      "receiver" => @receiver,
+      "interval" => @interval,
+      "debitAmount" => @amount,
+      "receiveAmount" => receive,
+      "custom" => %{"note" => "kept"}
+    }
+
+    assert {:ok, %OutgoingLimits{} = limits} = OutgoingLimits.from_map(wire)
+    assert {:ok, limits.debit_amount} == Amount.from_map(@amount)
+    assert {:ok, limits.receive_amount} == Amount.from_map(receive)
+    assert limits.extensions == %{"custom" => %{"note" => "kept"}}
+    assert :ok = OutgoingLimits.validate(limits)
+    assert OutgoingLimits.to_map(limits) == wire
+    assert Jason.decode!(Jason.encode!(limits)) == wire
+
+    {:ok, amount} = Amount.from_map(@amount)
+
+    assert :ok =
+             OutgoingLimits.validate(%OutgoingLimits{
+               debit_amount: amount,
+               receive_amount: amount
+             })
+  end
+
+  test "validates each amount independently when both are present" do
+    for {wire, field} <- [
+          {%{"debitAmount" => nil, "receiveAmount" => @amount}, :debit_amount},
+          {%{"debitAmount" => @amount, "receiveAmount" => nil}, :receive_amount},
+          {%{"debitAmount" => @amount, "receiveAmount" => %{@amount | "value" => "-1"}},
+           "receive_amount.value"},
+          {%{"debitAmount" => %{@amount | "value" => "-1"}, "receiveAmount" => @amount},
+           "debit_amount.value"}
         ] do
-      assert {:error, %Error{validation_errors: [%{field: :limits}]}} =
+      assert {:error, %Error{validation_errors: [%{field: ^field}]}} =
                OutgoingLimits.from_map(wire)
     end
 
     {:ok, amount} = Amount.from_map(@amount)
 
-    assert {:error, %Error{validation_errors: [%{field: :limits}]}} =
+    assert {:error, %Error{validation_errors: [%{field: "receive_amount.value"}]}} =
              OutgoingLimits.validate(%OutgoingLimits{
                debit_amount: amount,
-               receive_amount: amount
+               receive_amount: %{amount | value: "-1"}
              })
+  end
+
+  test "reports every invalid field from from_map in the same order as validate" do
+    wire = %{
+      "receiver" => "not-an-incoming-payment",
+      "interval" => 12,
+      "debitAmount" => %{@amount | "value" => "-1"},
+      "receiveAmount" => %{@amount | "value" => "private-invalid-amount"}
+    }
+
+    expected = [:receiver, :interval, "debit_amount.value", "receive_amount.value"]
+
+    assert {:error, %Error{validation_errors: errors} = error} = OutgoingLimits.from_map(wire)
+    assert Enum.map(errors, & &1.field) == expected
+    refute inspect(Map.from_struct(error)) =~ "private-invalid-amount"
+
+    {:ok, amount} = Amount.from_map(@amount)
+
+    struct = %OutgoingLimits{
+      receiver: wire["receiver"],
+      interval: wire["interval"],
+      debit_amount: %{amount | value: "-1"},
+      receive_amount: %{amount | value: "private-invalid-amount"}
+    }
+
+    assert {:error, %Error{validation_errors: struct_errors}} = OutgoingLimits.validate(struct)
+    assert struct_errors == errors
   end
 
   test "accepts the receiver examples, tenant paths, opaque identifiers and development URLs unchanged" do

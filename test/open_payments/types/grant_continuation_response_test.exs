@@ -127,6 +127,28 @@ defmodule OpenPayments.Types.GrantContinuationResponseTest do
     assert GrantContinuationResponse.to_map(response) == @only
   end
 
+  test "decodes a continued grant whose token grants both debit and receive limits" do
+    amount = %{"value" => "500", "assetCode" => "USD", "assetScale" => 2}
+
+    wire =
+      put_in(@both, ["access_token", "access"], [
+        %{
+          "type" => "outgoing-payment",
+          "actions" => ["create"],
+          "identifier" => "https://wallet.example.com/alice",
+          "limits" => %{"debitAmount" => amount, "receiveAmount" => amount}
+        }
+      ])
+
+    assert {:ok,
+            %GrantContinuationResponse{access_token: %AccessToken{access: [access]}} = response} =
+             GrantContinuationResponse.from_map(wire)
+
+    assert access.limits.debit_amount.value == "500"
+    assert access.limits.receive_amount.value == "500"
+    assert GrantContinuationResponse.to_map(response) == wire
+  end
+
   test "retains full nested token access and subject identifier error paths" do
     for {wire, field} <- [
           {put_in(@both, ["access_token", "value"], ["private-token"]), "access_token.value"},
