@@ -22,7 +22,8 @@ defmodule OpenPayments.Test.Live do
   alias OpenPayments.Types.{AccessToken, Amount, Continuation, JWKS}
 
   @delivery_timeout 60_000
-  # Upper bound on the provider's `continue.wait`, so a large value can't stall a run.
+  # Upper bound on the provider's `continue.wait`: a larger value fails the test
+  # rather than stalling the run or continuing early.
   @max_continue_wait 60_000
 
   @manifest_path Path.expand("../integration/live/scenarios.json", __DIR__)
@@ -239,7 +240,16 @@ defmodule OpenPayments.Test.Live do
       wait_ms =
         (grant.continue.wait || 0) * 1_000 - (System.monotonic_time(:millisecond) - received_at)
 
-      if wait_ms > 0, do: Process.sleep(min(wait_ms, @max_continue_wait))
+      # Continuing early could be refused after consent; stop instead, and cleanup
+      # cancels the grant.
+      if wait_ms > @max_continue_wait,
+        do:
+          flunk(
+            "The provider's wait leaves #{div(wait_ms, 1_000)} s before continuing, " <>
+              "over the #{div(@max_continue_wait, 1_000)} s limit"
+          )
+
+      if wait_ms > 0, do: Process.sleep(wait_ms)
 
       continued =
         ok!(Grant.continue(client, grant.continue, %{"interact_ref" => ref}), "grant continue")
