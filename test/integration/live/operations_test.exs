@@ -131,14 +131,16 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
     # Check the denial before cancelling the grant, so a cancel that also ends the
     # grant's tokens cannot hide a revoke that did nothing. Cleanup still cancels.
     Live.ok!(Token.revoke(client, rotated), "token revoke")
-    Live.track(config, :receiver, nil, grant.continue)
 
     # Only an authorization denial shows revocation; a 5xx or 429 must fail the test.
+    # Until it is shown, cleanup still revokes the token.
     assert match?(
              {:error, %{kind: :http, status: status}} when status in [401, 403],
              IncomingPayment.get(client, incoming.id, access_token: rotated)
            ),
            "The provider did not deny a revoked token with 401 or 403"
+
+    Live.track(config, :receiver, nil, grant.continue)
 
     Live.ok!(Grant.cancel(client, grant.continue), "grant cancel")
     Live.track(config, :receiver, nil, nil)
