@@ -105,3 +105,20 @@ jobs:
           OP_SENDER_PASSWORD: ${{ secrets.OP_SENDER_PASSWORD }}
           OP_EUR_WALLET: ${{ secrets.OP_EUR_WALLET }}
           OP_GBP_WALLET: ${{ secrets.OP_GBP_WALLET }}
+
+  # Temporary: checks whether Chrome starts with its sandbox on this runner, so
+  # the live job can drop --no-sandbox. Needs no secrets; remove once answered.
+  chrome-sandbox-probe:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chrome with its sandbox, runner as shipped
+        continue-on-error: true
+        run: |
+          google-chrome --version
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          timeout 60 google-chrome --headless=new --disable-gpu --dump-dom about:blank | grep -q '<html'
+      - name: Chrome with its sandbox, unprivileged user namespaces allowed
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          timeout 60 google-chrome --headless=new --disable-gpu --dump-dom about:blank | grep -q '<html'
