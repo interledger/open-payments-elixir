@@ -308,6 +308,38 @@ token, so a pending grant cannot accidentally reach payment creation.
 Keep `incoming.id`, `receiver_token` and the latest receiver continuation data.
 The incoming payment identifies the receiver for the quote and outgoing payment.
 
+### Quote the payment
+
+```elixir
+{:ok, quote_grant} =
+  Grant.request(client, sender.auth_server, %{
+    "access_token" => %{"access" => [%{"type" => "quote", "actions" => ["create", "read"]}]}
+  })
+
+%AccessToken{} = quote_token = quote_grant.access_token
+
+{:ok, quote} =
+  Quote.create(
+    client,
+    sender.resource_server,
+    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
+    access_token: quote_token
+  )
+```
+
+This quote grant asks for no interaction, which auth servers usually issue
+directly. A server configured to require interaction for quotes rejects the
+request; what it needs instead is server-specific. Add an `interact` block as in
+the sender grant below and continue it the same way; some servers, such as
+Rafiki with quote interaction enabled, also require `"identifier" => sender.id`
+on the quote access, which the 1.5.1 quote access schema does not declare.
+Persist the quote and review its debit/receive amounts. Quotes are short-lived
+(`quote.expires_at`; Rafiki's and Dassie's default is five minutes), so one can
+easily expire while the user approves the sender grant. If it expires before the
+outgoing payment is created, create a new quote, rotating `quote_token` first if
+it has expired too. A new quote whose debit amount exceeds the granted debit
+limit needs a new sender grant and consent.
+
 ### Request sender permission
 
 ```elixir
@@ -318,12 +350,18 @@ grant_endpoint = sender.auth_server
   Grant.request(client, grant_endpoint, %{
     "access_token" => %{
       "access" => [
-        %{"type" => "quote", "actions" => ["create"]},
         %{
           "type" => "outgoing-payment",
           "actions" => ["create", "read"],
           "identifier" => sender.id,
-          "limits" => %{"receiver" => incoming.id, "receiveAmount" => receive_amount}
+          "limits" => %{
+            "receiver" => incoming.id,
+            "debitAmount" => %{
+              "value" => quote.debit_amount.value,
+              "assetCode" => quote.debit_amount.asset_code,
+              "assetScale" => quote.debit_amount.asset_scale
+            }
+          }
         }
       ]
     },
@@ -333,6 +371,16 @@ grant_endpoint = sender.auth_server
     }
   })
 ```
+
+The debit limit caps what the sender pays at the quoted debit amount, which the
+user sees and approves during interaction, following the
+[one-time payment guide](https://openpayments.dev/guides/accept-otp-online-purchase/).
+Do not limit the grant by `receiveAmount` alone: it does not cap what the sender
+pays, and auth servers such as [Dassie][staged-dassie-gnap] refuse it
+([decision record][staged-dassie-decision]).
+
+[staged-dassie-gnap]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs#L166-L190
+[staged-dassie-decision]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
 
 Persist the grant, client nonce, initial endpoint and receipt time in the
 correlated application session. Preserve the effective endpoint spelling used
@@ -367,26 +415,14 @@ still lack an access token. In that case pause, honor its new `wait` and continu
 the existing grant when appropriate; do not resubmit an already consumed callback
 reference or recreate the grant automatically.
 
-### Create a quote and submit once
+### Submit once
 
-Once the latest sender response contains an issued token:
+Once the latest sender response contains an issued token, send one creation
+request for the approved quote:
 
 ```elixir
 %AccessToken{} = sender_token = sender_grant.access_token
 
-{:ok, quote} =
-  Quote.create(
-    client,
-    sender.resource_server,
-    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
-    access_token: sender_token
-  )
-```
-
-Persist and review the quote's debit/receive amounts before approving submission.
-Once the application has approved that quote, send one creation request:
-
-```elixir
 {:ok, outgoing} =
   OutgoingPayment.create(
     client,
@@ -416,8 +452,9 @@ to transfer the outstanding balance:
 ```
 
 You can let access expire naturally rather than explicitly retiring credentials
-after every payment. The token's optional `expires_in` (`sender_token.expires_in`
-or `receiver_token.expires_in`) gives its lifetime in seconds. Record its timing
+after every payment. The token's optional `expires_in` (`quote_token.expires_in`,
+`sender_token.expires_in` or `receiver_token.expires_in`) gives its lifetime in
+seconds. Record its timing
 when issued/received and stop using it for resource requests once it expires.
 The [Open Payments rotation guide](https://openpayments.dev/sdk/token-rotate/)
 describes a 10-minute default, but the provider chooses the lifetime: use returned
@@ -448,8 +485,10 @@ requires them. These calls are optional workflow decisions, not a mandatory fina
 step after every payment:
 
 ```elixir
+:ok = Token.revoke(client, quote_token)
 :ok = Token.revoke(client, sender_token)
 :ok = Token.revoke(client, receiver_token)
+:ok = Grant.cancel(client, quote_grant.continue)
 :ok = Grant.cancel(client, sender_grant.continue)
 :ok = Grant.cancel(client, receiver_grant.continue)
 ```
@@ -862,8 +901,10 @@ be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
 refuses that in grant requests; this SDK leaves the decision to the auth server.
 Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
 a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] accepts
-it and enforces both limits. Grant, grant-continuation and token-rotation
-responses that grant both also decode. Quote and outgoing-payment creation still
+it and enforces both limits. Dassie also refuses `receiveAmount` without
+`debitAmount`, because that does not cap what the sender pays
+([decision record][staged-dassie-decision]). Grant, grant-continuation and
+token-rotation responses that grant both also decode. Quote and outgoing-payment creation still
 accept at most one amount, never both. Amount fields are validated whenever
 present, and `OutgoingLimits.from_map/1` reports every invalid limit field.
 Optional-field omission becomes nil; explicit JSON null is rejected.
