@@ -80,20 +80,42 @@ defmodule OpenPayments.LiveConsentTest do
     assert {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [], 1_000)
     :gen_tcp.close(socket)
     send(owner, :exit)
-    assert eventually_refused?(port)
+    assert eventually_closed?(port)
   end
 
-  defp eventually_refused?(port, attempts \\ 20) do
-    case :gen_tcp.connect(~c"127.0.0.1", port, [], 200) do
-      {:error, :econnrefused} ->
+  # The freed port may be reused at once by another async test's server, so only
+  # our listener's own response counts as "still listening".
+  defp eventually_closed?(port, attempts \\ 100) do
+    cond do
+      not listener_answers?(port) ->
         true
 
-      {:ok, socket} when attempts > 0 ->
-        :gen_tcp.close(socket)
-        Process.sleep(50)
-        eventually_refused?(port, attempts - 1)
+      attempts == 0 ->
+        false
 
-      _ ->
+      true ->
+        Process.sleep(50)
+        eventually_closed?(port, attempts - 1)
+    end
+  end
+
+  defp listener_answers?(port) do
+    case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 500) do
+      {:ok, socket} ->
+        try do
+          request = "GET /open-payments/callback HTTP/1.1\r\nhost: localhost\r\n\r\n"
+
+          with :ok <- :gen_tcp.send(socket, request),
+               {:ok, data} <- :gen_tcp.recv(socket, 0, 1_000) do
+            data =~ "Open Payments consent received"
+          else
+            _ -> false
+          end
+        after
+          :gen_tcp.close(socket)
+        end
+
+      {:error, _reason} ->
         false
     end
   end
