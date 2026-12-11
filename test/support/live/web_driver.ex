@@ -9,17 +9,30 @@ defmodule OpenPayments.Test.Live.WebDriver do
 
   @ready_timeout 15_000
 
+  # ChromeDriver ignores its stdin closing and leaves Chrome running when it is
+  # killed, so a hard VM exit (Ctrl-C then "a") would orphan both. This wrapper
+  # starts ChromeDriver in its own process group and ends that whole group, Chrome
+  # included, when the port's stdin closes or the wrapper gets a signal.
+  @supervise """
+  set -m
+  "$0" "$@" </dev/null &
+  group=$!
+  trap 'kill -TERM -- -$group 2>/dev/null; exit 0' HUP INT TERM
+  read _ignored
+  kill -TERM -- -$group 2>/dev/null
+  """
+
   @doc "Starts ChromeDriver and a fresh headless Chrome session."
   def start! do
     path = chromedriver!()
     driver_port = free_port()
 
     port =
-      Port.open({:spawn_executable, path}, [
+      Port.open({:spawn_executable, "/bin/sh"}, [
         :binary,
         :exit_status,
         :stderr_to_stdout,
-        args: ["--port=#{driver_port}", "--log-level=OFF"]
+        args: ["-c", @supervise, path, "--port=#{driver_port}", "--log-level=OFF"]
       ])
 
     {:os_pid, os_pid} = Port.info(port, :os_pid)
@@ -71,9 +84,10 @@ defmodule OpenPayments.Test.Live.WebDriver do
     end
   end
 
+  # Signals the wrapper, which ends ChromeDriver's process group.
   defp shutdown(driver) do
     if driver.session, do: call(driver, :delete, "/session/#{driver.session}")
-    System.cmd("kill", [Integer.to_string(driver.os_pid)], stderr_to_stdout: true)
+    System.cmd("kill", ["-TERM", Integer.to_string(driver.os_pid)], stderr_to_stdout: true)
   end
 
   def navigate!(driver, url), do: session!(driver, :post, "/url", %{"url" => url})
@@ -102,6 +116,18 @@ defmodule OpenPayments.Test.Live.WebDriver do
   end
 
   def click!(driver, element), do: session!(driver, :post, "/element/#{element}/click", %{})
+
+  @doc "The visible text of the page body, or an empty string."
+  def page_text(driver) do
+    with {:ok, %{} = body} <-
+           session(driver, :post, "/element", %{"using" => "css selector", "value" => "body"}),
+         {:ok, text} when is_binary(text) <-
+           session(driver, :get, "/element/#{element_id(body)}/text") do
+      text
+    else
+      _ -> ""
+    end
+  end
 
   @doc "A PNG screenshot of the current page, for local debugging only."
   def screenshot(driver) do

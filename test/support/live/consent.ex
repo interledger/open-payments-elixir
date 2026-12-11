@@ -22,8 +22,11 @@ defmodule OpenPayments.Test.Live.Consent do
   @timeout 120_000
   @poll 250
   # Retry a login or accept click that left the page unchanged, e.g. a click that
-  # landed before the page finished hydrating.
+  # landed before the page finished hydrating. Login is capped, and a visible
+  # sign-in error stops at once, so wrong credentials can't lock the account.
   @retry_after 5_000
+  @max_logins 3
+  @login_errors ~r/invalid credentials|incorrect (e-?mail|password)|too many (attempts|requests)/i
 
   @doc "Starts a loopback callback listener; returns its finish URI and a stop function."
   def listen do
@@ -47,7 +50,8 @@ defmodule OpenPayments.Test.Live.Consent do
     try do
       WebDriver.navigate!(driver, redirect)
       deadline = System.monotonic_time(:millisecond) + @timeout
-      loop(driver, finish_uri, {login, password}, deadline, %{login: nil, accept: nil})
+      state = %{login: nil, logins: 0, accept: nil}
+      loop(driver, finish_uri, {login, password}, deadline, state)
     rescue
       error ->
         debug_screenshot(driver)
@@ -94,9 +98,37 @@ defmodule OpenPayments.Test.Live.Consent do
     end
   end
 
-  defp maybe_login(state, driver, {login, password}) do
-    with true <- due?(state.login),
-         email when is_binary(email) <- WebDriver.find_ready(driver, @email),
+  @doc "Fails when page text shows the Test Wallet rejected the sign-in."
+  def check_sign_in!(page_text) do
+    case Regex.run(@login_errors, page_text) do
+      [error | _] ->
+        flunk(
+          "The Test Wallet rejected the sign-in (#{error}). Check OP_SENDER_LOGIN and " <>
+            "OP_SENDER_PASSWORD; in a sourced env file, single-quote a password with $, !, \\, # or quotes"
+        )
+
+      nil ->
+        :ok
+    end
+  end
+
+  defp maybe_login(state, driver, credentials) do
+    if state.login, do: check_sign_in!(WebDriver.page_text(driver))
+
+    cond do
+      not due?(state.login) ->
+        state
+
+      state.logins >= @max_logins and is_binary(WebDriver.find_ready(driver, @email)) ->
+        flunk("The Test Wallet login form was still shown after #{@max_logins} sign-in attempts")
+
+      true ->
+        submit_login(state, driver, credentials)
+    end
+  end
+
+  defp submit_login(state, driver, {login, password}) do
+    with email when is_binary(email) <- WebDriver.find_ready(driver, @email),
          secret when is_binary(secret) <- WebDriver.find_ready(driver, @password),
          submit when is_binary(submit) <- WebDriver.find_ready(driver, @login),
          :ok <-
@@ -105,7 +137,7 @@ defmodule OpenPayments.Test.Live.Consent do
              WebDriver.type!(driver, secret, password)
              WebDriver.click!(driver, submit)
            end) do
-      %{state | login: now()}
+      %{state | login: now(), logins: state.logins + 1}
     else
       _ -> state
     end
