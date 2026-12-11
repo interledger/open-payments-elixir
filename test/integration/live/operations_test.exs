@@ -124,11 +124,12 @@ defmodule OpenPayments.Integration.Live.OperationsTest do
 
     Live.retire!(config, :receiver, rotated, grant.continue)
 
+    # Only an authorization denial shows revocation; a 5xx or 429 must fail the test.
     assert match?(
-             {:error, %{kind: :http}},
+             {:error, %{kind: :http, status: status}} when status in [401, 403],
              IncomingPayment.get(client, incoming.id, access_token: rotated)
            ),
-           "The provider accepted a revoked token"
+           "The provider did not deny a revoked token with 401 or 403"
   end
 
   @tag scenario: "operations-outgoing"
