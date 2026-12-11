@@ -11,15 +11,17 @@ defmodule OpenPayments.Test.Live.WebDriver do
 
   # ChromeDriver ignores its stdin closing and leaves Chrome running when it is
   # killed, so a hard VM exit (Ctrl-C then "a") would orphan both. This wrapper
-  # starts ChromeDriver in its own process group and ends that whole group, Chrome
-  # included, when the port's stdin closes or the wrapper gets a signal.
+  # stops Chrome (ChromeDriver's child) and then ChromeDriver when the port's stdin
+  # closes or the wrapper gets a signal. It avoids job control, which dash (the
+  # /bin/sh on Ubuntu runners) turns off without a terminal. INT is trapped because
+  # a non-interactive shell starts background commands with INT ignored.
   @supervise """
-  set -m
-  "$0" "$@" </dev/null &
-  group=$!
-  trap 'kill -TERM -- -$group 2>/dev/null; exit 0' HUP INT TERM
+  "$0" "$@" </dev/null >/dev/null 2>&1 &
+  driver=$!
+  stop() { pkill -TERM -P "$driver" 2>/dev/null; kill -TERM "$driver" 2>/dev/null; }
+  trap 'stop; exit 0' HUP INT TERM
   read _ignored
-  kill -TERM -- -$group 2>/dev/null
+  stop
   """
 
   @doc "Starts ChromeDriver and a fresh headless Chrome session."
@@ -84,7 +86,7 @@ defmodule OpenPayments.Test.Live.WebDriver do
     end
   end
 
-  # Signals the wrapper, which ends ChromeDriver's process group.
+  # Signals the wrapper, which stops Chrome and ChromeDriver.
   defp shutdown(driver) do
     if driver.session, do: call(driver, :delete, "/session/#{driver.session}")
     System.cmd("kill", ["-TERM", Integer.to_string(driver.os_pid)], stderr_to_stdout: true)
