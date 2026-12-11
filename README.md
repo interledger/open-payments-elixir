@@ -263,7 +263,7 @@ than restarting the sequence. Match operators keep the example compact.
 
 ```elixir
 alias OpenPayments.{Grant, IncomingPayment, Interaction, OutgoingPayment, Quote, Token, WalletAddress}
-alias OpenPayments.Types.{AccessToken, Amount}
+alias OpenPayments.Types.AccessToken
 
 {:ok, sender} = WalletAddress.get(client, sender_wallet_address)
 {:ok, receiver} = WalletAddress.get(client, receiver_wallet_address)
@@ -327,11 +327,14 @@ The incoming payment identifies the receiver for the quote and outgoing payment.
   )
 ```
 
-Auth servers usually issue a quote grant without interaction; if yours returns a
-pending grant, complete it the way the sender grant below is completed. Persist
-the quote and review its debit/receive amounts. A quote can expire
-(`quote.expires_at`): if it expires before the outgoing payment is created,
-create a new quote, which must still fit the debit limit granted below.
+This quote grant asks for no interaction, which auth servers usually issue
+directly. A server that requires interaction for quotes rejects the request;
+then add an `interact` block as in the sender grant below and continue it the
+same way. Persist the quote and review its debit/receive amounts. A quote can
+expire (`quote.expires_at`), for example while the user approves the sender
+grant. If it expires before the outgoing payment is created, create a new quote,
+rotating `quote_token` first if it has expired too. A new quote whose debit
+amount exceeds the granted debit limit needs a new sender grant and consent.
 
 ### Request sender permission
 
@@ -349,7 +352,11 @@ grant_endpoint = sender.auth_server
           "identifier" => sender.id,
           "limits" => %{
             "receiver" => incoming.id,
-            "debitAmount" => Amount.to_map(quote.debit_amount)
+            "debitAmount" => %{
+              "value" => quote.debit_amount.value,
+              "assetCode" => quote.debit_amount.asset_code,
+              "assetScale" => quote.debit_amount.asset_scale
+            }
           }
         }
       ]
@@ -441,8 +448,9 @@ to transfer the outstanding balance:
 ```
 
 You can let access expire naturally rather than explicitly retiring credentials
-after every payment. The token's optional `expires_in` (`sender_token.expires_in`
-or `receiver_token.expires_in`) gives its lifetime in seconds. Record its timing
+after every payment. The token's optional `expires_in` (`quote_token.expires_in`,
+`sender_token.expires_in` or `receiver_token.expires_in`) gives its lifetime in
+seconds. Record its timing
 when issued/received and stop using it for resource requests once it expires.
 The [Open Payments rotation guide](https://openpayments.dev/sdk/token-rotate/)
 describes a 10-minute default, but the provider chooses the lifetime: use returned
@@ -889,8 +897,10 @@ be supplied. The [1.5.1 `limits-outgoing` schema][limits-spec-1.5.1] is an
 refuses that in grant requests; this SDK leaves the decision to the auth server.
 Behavior varies: at the revisions checked, [Rafiki][limits-rafiki] rejects such
 a grant with HTTP 400 `invalid_request`, while [Dassie][limits-dassie] accepts
-it and enforces both limits. Grant, grant-continuation and token-rotation
-responses that grant both also decode. Quote and outgoing-payment creation still
+it and enforces both limits. Dassie also refuses `receiveAmount` without
+`debitAmount`, because that does not cap what the sender pays
+([decision record][staged-dassie-decision]). Grant, grant-continuation and
+token-rotation responses that grant both also decode. Quote and outgoing-payment creation still
 accept at most one amount, never both. Amount fields are validated whenever
 present, and `OutgoingLimits.from_map/1` reports every invalid limit field.
 Optional-field omission becomes nil; explicit JSON null is rejected.
