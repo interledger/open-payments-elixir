@@ -71,7 +71,8 @@
   operations and five payment scenarios against the Interledger Test Wallet,
   approving interactive grants in headless Chrome. It replaces the companion
   CLI's live runner. Settings come from `OP_*` environment variables; without
-  them the tests are skipped. CI runs it on `main`, nightly and on demand.
+  them the tests are skipped. CI runs it on `main`, nightly and on demand, with
+  its secrets in a `live-testnet` environment meant to be limited to `main`.
 
 ## 1.0.0
 

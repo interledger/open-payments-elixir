@@ -2617,14 +2617,21 @@ match the Test Wallet UI used by the Go and Python SDK suites
 `test/support/live/consent.ex`.
 
 The CI workflow's `live` job runs `mix test --only live` on pushes to `main`,
-nightly and on manual dispatch from `main`, after the offline checks. It reads
-these repository secrets and exposes them only to the test step: `OP_SENDER_WALLET`,
+nightly and on manual dispatch from `main`, after the offline checks. It runs in
+the `live-testnet` environment. Before merging, create that environment under the
+repository's Settings → Environments; under **Deployment branches and tags**
+choose **Selected branches and tags** and add a branch rule for `main`, and keep
+`main` itself protected. Store the secrets there as environment secrets and delete
+any `OP_*` repository or organization secrets: those reach every branch, and
+GitHub creates a missing environment without any rules on the first run. GitHub
+then withholds the secrets from every other branch, even one that edits the
+workflow. The job exposes them only to the test step: `OP_SENDER_WALLET`,
 `OP_RECEIVER_WALLET`, `OP_KEY_ID`, `OP_PRIVATE_KEY`, `OP_SENDER_LOGIN`,
 `OP_SENDER_PASSWORD`, `OP_EUR_WALLET` and `OP_GBP_WALLET`, plus optional
 `OP_CLIENT_WALLET`. In CI, `OP_PRIVATE_KEY` must hold the PEM text or the
 Base64-encoded PEM; `OP_PRIVATE_KEY_FILE` is for local runs only. Without all
-eight required secrets its steps are skipped and the job passes with a notice. It never runs on pull requests or on other
-branches. Each run pays real Test Wallet
+eight required secrets its steps are skipped and the job passes with a notice. It
+never runs on pull requests or on other branches. Each run pays real Test Wallet
 balances, including provider fees and exchange spreads, so top up the wallets
 from time to time.
 
