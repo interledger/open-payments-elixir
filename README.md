@@ -263,7 +263,7 @@ than restarting the sequence. Match operators keep the example compact.
 
 ```elixir
 alias OpenPayments.{Grant, IncomingPayment, Interaction, OutgoingPayment, Quote, Token, WalletAddress}
-alias OpenPayments.Types.AccessToken
+alias OpenPayments.Types.{AccessToken, Amount}
 
 {:ok, sender} = WalletAddress.get(client, sender_wallet_address)
 {:ok, receiver} = WalletAddress.get(client, receiver_wallet_address)
@@ -308,6 +308,31 @@ token, so a pending grant cannot accidentally reach payment creation.
 Keep `incoming.id`, `receiver_token` and the latest receiver continuation data.
 The incoming payment identifies the receiver for the quote and outgoing payment.
 
+### Quote the payment
+
+```elixir
+{:ok, quote_grant} =
+  Grant.request(client, sender.auth_server, %{
+    "access_token" => %{"access" => [%{"type" => "quote", "actions" => ["create", "read"]}]}
+  })
+
+%AccessToken{} = quote_token = quote_grant.access_token
+
+{:ok, quote} =
+  Quote.create(
+    client,
+    sender.resource_server,
+    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
+    access_token: quote_token
+  )
+```
+
+Auth servers usually issue a quote grant without interaction; if yours returns a
+pending grant, complete it the way the sender grant below is completed. Persist
+the quote and review its debit/receive amounts. A quote can expire
+(`quote.expires_at`): if it expires before the outgoing payment is created,
+create a new quote, which must still fit the debit limit granted below.
+
 ### Request sender permission
 
 ```elixir
@@ -318,12 +343,14 @@ grant_endpoint = sender.auth_server
   Grant.request(client, grant_endpoint, %{
     "access_token" => %{
       "access" => [
-        %{"type" => "quote", "actions" => ["create"]},
         %{
           "type" => "outgoing-payment",
           "actions" => ["create", "read"],
           "identifier" => sender.id,
-          "limits" => %{"receiver" => incoming.id, "receiveAmount" => receive_amount}
+          "limits" => %{
+            "receiver" => incoming.id,
+            "debitAmount" => Amount.to_map(quote.debit_amount)
+          }
         }
       ]
     },
@@ -333,6 +360,16 @@ grant_endpoint = sender.auth_server
     }
   })
 ```
+
+The debit limit caps what the sender pays at the quoted debit amount, which the
+user sees and approves during interaction, following the
+[one-time payment guide](https://openpayments.dev/guides/accept-otp-online-purchase/).
+Do not limit the grant by `receiveAmount` alone: it does not cap what the sender
+pays, and auth servers such as [Dassie][staged-dassie-gnap] refuse it
+([decision record][staged-dassie-decision]).
+
+[staged-dassie-gnap]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs#L166-L190
+[staged-dassie-decision]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
 
 Persist the grant, client nonce, initial endpoint and receipt time in the
 correlated application session. Preserve the effective endpoint spelling used
@@ -367,26 +404,14 @@ still lack an access token. In that case pause, honor its new `wait` and continu
 the existing grant when appropriate; do not resubmit an already consumed callback
 reference or recreate the grant automatically.
 
-### Create a quote and submit once
+### Submit once
 
-Once the latest sender response contains an issued token:
+Once the latest sender response contains an issued token, send one creation
+request for the approved quote:
 
 ```elixir
 %AccessToken{} = sender_token = sender_grant.access_token
 
-{:ok, quote} =
-  Quote.create(
-    client,
-    sender.resource_server,
-    %{"walletAddress" => sender.id, "receiver" => incoming.id, "method" => "ilp"},
-    access_token: sender_token
-  )
-```
-
-Persist and review the quote's debit/receive amounts before approving submission.
-Once the application has approved that quote, send one creation request:
-
-```elixir
 {:ok, outgoing} =
   OutgoingPayment.create(
     client,
@@ -448,8 +473,10 @@ requires them. These calls are optional workflow decisions, not a mandatory fina
 step after every payment:
 
 ```elixir
+:ok = Token.revoke(client, quote_token)
 :ok = Token.revoke(client, sender_token)
 :ok = Token.revoke(client, receiver_token)
+:ok = Grant.cancel(client, quote_grant.continue)
 :ok = Grant.cancel(client, sender_grant.continue)
 :ok = Grant.cancel(client, receiver_grant.continue)
 ```
