@@ -1,0 +1,13 @@
+{
+  "description": "Live payment scenarios run by test/integration/live/scenarios_test.exs. Values are integer strings in minor units (asset scale 2). sender and receiver name the currency wallet (OP_EUR_WALLET or OP_GBP_WALLET).",
+  "scenarios": {
+    "eur-to-eur": {"kind": "quote-payment", "sender": "EUR", "receiver": "EUR", "receiveValue": "1631", "maxDebitValue": "10000"},
+    "gbp-to-gbp": {"kind": "quote-payment", "sender": "GBP", "receiver": "GBP", "receiveValue": "7634", "maxDebitValue": "10000"},
+    "eur-to-gbp": {"kind": "quote-payment", "sender": "EUR", "receiver": "GBP", "receiveValue": "7569", "maxDebitValue": "10000"},
+    "gbp-to-eur": {"kind": "quote-payment", "sender": "GBP", "receiver": "EUR", "receiveValue": "6142", "maxDebitValue": "10000"},
+    "hourly-stream": {
+      "kind": "stream", "sender": "GBP", "receiver": "GBP", "budgetValue": "1000", "contributionValue": "1",
+      "count": 8, "minimumSpacingSeconds": 3.6, "intervalDuration": "PT1H"
+    }
+  }
+}

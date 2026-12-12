@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,3 +41,67 @@ jobs:
       - run: mix docs --warnings-as-errors
       - run: elixir scripts/check_package.exs
       - run: mix dialyzer
+
+  # Full payment flows against the Interledger Test Wallet, including headless
+  # browser consent. Runs on main, nightly and on demand, never on pull requests.
+  # Skipped when the live secrets are not configured. Secrets reach only the
+  # settings check (as presence flags) and the test step, not dependency code
+  # compiled in earlier steps.
+  live:
+    needs: checks
+    # Manual runs only from main, so branch code never runs with the live secrets.
+    if: github.event_name == 'schedule' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+    # Keep the secrets only in this environment, whose deployment branch rule allows
+    # only main; GitHub then withholds them from any other ref whatever this file says.
+    environment: live-testnet
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: live-testnet
+      cancel-in-progress: false
+    steps:
+      - id: settings
+        name: Check live settings
+        env:
+          HAS_SETTINGS: ${{ secrets.OP_SENDER_WALLET != '' && secrets.OP_RECEIVER_WALLET != '' && secrets.OP_KEY_ID != '' && secrets.OP_PRIVATE_KEY != '' && secrets.OP_SENDER_LOGIN != '' && secrets.OP_SENDER_PASSWORD != '' && secrets.OP_EUR_WALLET != '' && secrets.OP_GBP_WALLET != '' }}
+        run: |
+          if [ "$HAS_SETTINGS" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Live tests skipped: set the OP_* secrets in the live-testnet environment to run them"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20'
+          otp-version: '29'
+      - if: steps.settings.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: beam-${{ runner.os }}-1.20-29-${{ hashFiles('mix.lock') }}
+      - if: steps.settings.outputs.enabled == 'true'
+        run: mix deps.get --check-locked
+      - if: steps.settings.outputs.enabled == 'true'
+        run: mix compile --warnings-as-errors
+        env:
+          MIX_ENV: test
+      # ubuntu-latest ships Chrome and a matching ChromeDriver ($CHROMEWEBDRIVER).
+      - if: steps.settings.outputs.enabled == 'true'
+        # No --trace: it disables ExUnit's per-test timeouts.
+        run: mix test --only live
+        env:
+          OP_SENDER_WALLET: ${{ secrets.OP_SENDER_WALLET }}
+          OP_RECEIVER_WALLET: ${{ secrets.OP_RECEIVER_WALLET }}
+          OP_CLIENT_WALLET: ${{ secrets.OP_CLIENT_WALLET }}
+          OP_KEY_ID: ${{ secrets.OP_KEY_ID }}
+          OP_PRIVATE_KEY: ${{ secrets.OP_PRIVATE_KEY }}
+          OP_SENDER_LOGIN: ${{ secrets.OP_SENDER_LOGIN }}
+          OP_SENDER_PASSWORD: ${{ secrets.OP_SENDER_PASSWORD }}
+          OP_EUR_WALLET: ${{ secrets.OP_EUR_WALLET }}
+          OP_GBP_WALLET: ${{ secrets.OP_GBP_WALLET }}

@@ -65,6 +65,15 @@
 [limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 [receive-limit-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
 
+### Testing
+
+- Add an opt-in `:live` suite (`test/integration/live/`) that runs all 17 HTTP
+  operations and five payment scenarios against the Interledger Test Wallet,
+  approving interactive grants in headless Chrome. It replaces the companion
+  CLI's live runner. Settings come from `OP_*` environment variables; without
+  them the tests are skipped. CI runs it on `main`, nightly and on demand, with
+  its secrets in a `live-testnet` environment meant to be limited to `main`.
+
 ## 1.0.0
 
 Initial release.
