@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.1
+
 ### Added
 
 - `Client.new_public/1` and `new_authenticated/1` accept
@@ -64,6 +66,13 @@
 [limits-rafiki]: https://github.com/interledger/rafiki/blob/6b2f9210d6b42a474a4a5114184864de6e02bc2c/packages/auth/src/access/service.ts
 [limits-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/crates/dassie-payments/src/gnap.rs
 [receive-limit-dassie]: https://github.com/justmoon/dassie/blob/387f48cd658e83c81b631221378f98cd5d71a513/spec/decisions/receive-limit-alone.md
+
+### Security
+
+- Update the repository lockfile to HPAX 1.1.1 and test-only Plug 1.20.5,
+  incorporating their upstream security fixes. SDK consumers maintain their own
+  lockfiles; applications locked to HPAX 1.1.0 should update it with
+  `mix deps.update hpax`.
 
 ### Testing
 
