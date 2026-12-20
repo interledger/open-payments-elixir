@@ -40,6 +40,19 @@ defmodule OpenPayments.Types.JWKSTest do
     end
   end
 
+  test "drops keys whose algorithm, type, or curve this reader does not support" do
+    unsupported = %{
+      "kid" => "rsa-key",
+      "alg" => "RS256",
+      "kty" => "RSA",
+      "n" => "abc",
+      "e" => "AQAB"
+    }
+
+    assert {:ok, set} = JWKS.from_map(%{"keys" => [@key, unsupported]})
+    assert Enum.map(set.keys, & &1.kid) == ["key-1"]
+  end
+
   test "allows an empty set and does not introduce duplicate key-ID restrictions" do
     for keys <- [[], [@key, @key], [@key, Map.put(@key, "kid", "next-key")]] do
       assert {:ok, set} = JWKS.from_map(%{"keys" => keys})
@@ -86,7 +99,7 @@ defmodule OpenPayments.Types.JWKSTest do
     assert {:error, %Error{kind: :validation, validation_errors: issues} = error} =
              JWKS.from_map(wire)
 
-    assert Enum.map(issues, & &1.field) == ["keys[0].x", "keys[2]", "keys[3].alg", "keys[4].d"]
+    assert Enum.map(issues, & &1.field) == ["keys[0].x", "keys[2]", "keys[4].d"]
     refute inspect(Map.from_struct(error)) =~ "invalid-secret-value"
     refute inspect(Map.from_struct(error)) =~ "private-seed-must-not-leak"
   end
