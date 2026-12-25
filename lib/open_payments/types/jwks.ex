@@ -66,9 +66,13 @@ defmodule OpenPayments.Types.JWKS do
       keys
       |> Enum.with_index()
       |> Enum.reduce({[], []}, fn {key, index}, {converted, errors} ->
-        case converter.(key) do
-          {:ok, key} -> {[key | converted], errors}
-          {:error, error} -> {converted, [indexed_issues(error, index) | errors]}
+        if unsupported_key?(key) do
+          {converted, errors}
+        else
+          case converter.(key) do
+            {:ok, key} -> {[key | converted], errors}
+            {:error, error} -> {converted, [indexed_issues(error, index) | errors]}
+          end
         end
       end)
 
@@ -76,6 +80,19 @@ defmodule OpenPayments.Types.JWKS do
   end
 
   defp convert_keys(_keys, _converter), do: {[], [issue(:keys, "must be an array")]}
+
+  # A published key of a type this reader does not support is ignored.
+  # A malformed Ed25519 key is still an error.
+  defp unsupported_key?(key) when is_map(key) and not is_struct(key) do
+    Enum.any?([{"alg", "EdDSA"}, {"kty", "OKP"}, {"crv", "Ed25519"}], fn {field, expected} ->
+      case Map.get(key, field) do
+        value when is_binary(value) -> value != expected
+        _other -> false
+      end
+    end)
+  end
+
+  defp unsupported_key?(_key), do: false
 
   defp indexed_issues(error, index) do
     Enum.map(error.validation_errors, fn %{field: field} = error ->

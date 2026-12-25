@@ -130,9 +130,9 @@ Enum.map(key_set.keys, & &1.kid)
 plus `/jwks.json`, reusing a trailing slash instead of adding a second one. This
 differs from Node's literal suffix concatenation; other path bytes are preserved.
 A root pointer resolves to `/.well-known/pay/jwks.json`. Supply the wallet address,
-rather than the complete JWKS endpoint. Each call fetches afresh without caching,
-key selection or signature verification. Empty key sets and duplicate key IDs
-follow the shared schema. Errors use `operation: :get_wallet_address_keys`, with
+rather than the complete JWKS endpoint. Each call fetches afresh without caching or signature verification. Keys of a
+type this reader does not support are skipped; a malformed Ed25519 key is still
+an error. Empty key sets and duplicate key IDs follow the shared schema. Errors use `operation: :get_wallet_address_keys`, with
 indexed validation paths such as `keys[1].d` for a rejected private key field.
 
 ## Handling results and errors
@@ -2360,7 +2360,9 @@ Decode a wallet's public key set into nested structs:
 example `keys[0].x`. Additional metadata is preserved within keys; the shared
 schema forbids additional fields on the set itself.
 
-These public-key types require the schema's `EdDSA`, `OKP`, and `Ed25519` values.
+`JWK.from_map/1` requires the schema's `EdDSA`, `OKP`, and `Ed25519` values.
+`JWKS.from_map/1` skips a key whose `alg`, `kty`, or `crv` is a different string,
+and still rejects a malformed Ed25519 key.
 The optional `use` field must be `sig` when present. Unlike the shared schema's
 unrestricted additional JWK properties, these public types reject private `d`
 material and exclude it from public export. Cryptographic validation of decoded
